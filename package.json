@@ -1,0 +1,28 @@
+{
+  "name": "rustube",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26.14.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "check": "svelte-check --no-tsconfig",
+    "android:apk": "bash scripts/android-apk.sh"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tauri-apps/cli": "2.13.1",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "5.9.3",
+    "vite": "^8.4.2"
+  }
+}
