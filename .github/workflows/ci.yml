@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Frontend and Rust checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add aarch64-linux-android
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: cargo test --locked -p youtube-extract
+
+  android-apk:
+    name: Android ARM64 APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: android-actions/setup-android@v3
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sdkmanager "platforms;android-36" "build-tools;37.0.0" "ndk;29.0.14206865"
+      - run: echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: bash scripts/prepare-node.sh
+      - run: node_modules/.bin/tauri android build --apk --target aarch64 --split-per-abi --ci
+      - name: Verify and stage APK
+        run: |
+          apk=src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release-unsigned.apk
+          python3 scripts/check-engine.py "$apk"
+          mkdir -p artifacts
+          cp "$apk" artifacts/Rustube-arm64-unsigned.apk
+          sha256sum artifacts/Rustube-arm64-unsigned.apk > artifacts/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustube-arm64-unsigned
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 14
