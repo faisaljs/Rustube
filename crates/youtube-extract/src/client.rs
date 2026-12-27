@@ -87,6 +87,21 @@ pub fn clients() -> Vec<ClientConfig> {
 }
 
 pub fn default_http_client() -> Result<reqwest::Client> {
+    http_builder()?
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(Into::into)
+}
+
+/// Transfers may take minutes, so enforce an idle timeout instead of a total deadline.
+pub fn transfer_client() -> Result<reqwest::Client> {
+    http_builder()?
+        .read_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(Into::into)
+}
+
+fn http_builder() -> Result<reqwest::ClientBuilder> {
     // Use the bundled trust store on Android without relying on JVM initialization.
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
@@ -99,9 +114,7 @@ pub fn default_http_client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .https_only(true)
-        .connect_timeout(Duration::from_secs(6))
-        .timeout(Duration::from_secs(12))
-        .build()?)
+        .connect_timeout(Duration::from_secs(6)))
 }
 
 pub async fn player_request(

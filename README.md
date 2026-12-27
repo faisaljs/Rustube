@@ -1,5 +1,9 @@
 # Rustube
 
+The [Rust Android preview](native/README.md) lives in `native/` on the `rust-rewrite` branch. It builds independently and installs alongside version 0.3.0. Direct media downloads and MP3 conversion work on the Redmi 8. YouTube stream extraction is still experimental.
+
+## Original Android app (0.3.0)
+
 Rustube is an Android media downloader built with Tauri 2, Svelte 5, Rust and Kotlin. The ARM64 build targets Android 10 and newer. Its package ID is `com.ytdl.app`.
 
 ## Use the app

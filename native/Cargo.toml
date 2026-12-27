@@ -1,0 +1,34 @@
+[workspace]
+
+[package]
+name = "rustube"
+version = "1.0.0-alpha.1"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = []
+experimental-sabr = ["dep:innertube", "dep:rquickjs-sys"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+# QuickJS doesn't ship Android bindings. Generate them against the NDK.
+rquickjs-sys = { version = "0.12", features = ["bindgen"], optional = true }
+innertube = { git = "https://github.com/moderntube/innertube-rs", rev = "40a419174d39b78838e739107b0a29d12bf1b494", optional = true }
+anyhow = "1"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+youtube-extract = { path = "../crates/youtube-extract" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+eframe = { version = "0.38.1", default-features = false, features = ["android-native-activity", "default_fonts", "glow"] }
+winit = {version = "0.30", default-features = false, features = ["android-native-activity"] }
+jni = "0.21"
+
+[profile.release]
+opt-level = "s"
+strip = true
