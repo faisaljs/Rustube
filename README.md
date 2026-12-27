@@ -45,4 +45,4 @@ The app in `native/` uses egui and Android NativeActivity. YouTube extraction li
 
 Local builds use the Android debug keystore by default. CI test builds use a temporary debug key, so separate runs may have different signatures. For local release builds, set `RUSTUBE_KEYSTORE` to the keystore path and export `RUSTUBE_KEY_ALIAS`, `RUSTUBE_STORE_PASSWORD` and `RUSTUBE_KEY_PASSWORD`.
 
-For tagged releases, configure those three alias and password values as GitHub Actions secrets and store the base64-encoded keystore in `RUSTUBE_KEYSTORE_BASE64`. Tag pushes require these secrets. The workflow publishes the signed APKs and checksums to GitHub Releases and marks tags containing a hyphen as prereleases.
+For tagged releases, optionally configure those three alias and password values as GitHub Actions secrets and store the base64-encoded keystore in `RUSTUBE_KEYSTORE_BASE64`. When they are absent, the workflow signs with its temporary CI debug key. The workflow publishes the signed APKs and checksums to GitHub Releases and marks tags containing a hyphen as prereleases.

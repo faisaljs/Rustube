@@ -98,9 +98,11 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
           export RUSTUBE_COMPILED_DIR="$GITHUB_WORKSPACE/compiled"
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* && -n "$KEYSTORE_BASE64" ]]; then
             export RUSTUBE_KEYSTORE="$RUNNER_TEMP/release.jks"
-            printf '%s' "${KEYSTORE_BASE64:?Set RUSTUBE_KEYSTORE_BASE64 for releases}" | base64 -d > "$RUSTUBE_KEYSTORE"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUSTUBE_KEYSTORE"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "Release signing secrets are not configured. Signing with the CI debug key."
           fi
           bash native/build.sh all
           cd native/target/apk
