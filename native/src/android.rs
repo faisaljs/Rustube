@@ -212,3 +212,80 @@ impl Android {
         })
     }
 }
+
+impl Android {
+    pub fn share_file(&self, uri: &str, mime: &str) -> Result<()> {
+        self.call(|e, a| {
+            let action = e.new_string("android.intent.action.SEND")?;
+            let intent = e.new_object(
+                "android/content/Intent",
+                "(Ljava/lang/String;)V",
+                &[(&action).into()],
+            )?;
+            let kind = e.new_string(mime)?;
+            e.call_method(
+                &intent,
+                "setType",
+                "(Ljava/lang/String;)Landroid/content/Intent;",
+                &[(&kind).into()],
+            )?;
+            let raw = e.new_string(uri)?;
+            let url = e
+                .call_static_method(
+                    "android/net/Uri",
+                    "parse",
+                    "(Ljava/lang/String;)Landroid/net/Uri;",
+                    &[(&raw).into()],
+                )?
+                .l()?;
+            let key = e.new_string("android.intent.extra.STREAM")?;
+            e.call_method(
+                &intent,
+                "putExtra",
+                "(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;",
+                &[(&key).into(), (&url).into()],
+            )?;
+            e.call_method(
+                &intent,
+                "addFlags",
+                "(I)Landroid/content/Intent;",
+                &[JValue::Int(1)],
+            )?;
+            let chooser = e
+                .call_static_method(
+                    "android/content/Intent",
+                    "createChooser",
+                    "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+                    &[(&intent).into(), (&JObject::null()).into()],
+                )?
+                .l()?;
+            e.call_method(
+                a,
+                "startActivity",
+                "(Landroid/content/Intent;)V",
+                &[(&chooser).into()],
+            )?;
+            Ok(())
+        })
+    }
+    // Only request a small MediaStore preview of a file the app has already saved.
+    pub fn thumbnail(&self, uri: &str) -> Result<eframe::egui::ColorImage> {
+        self.call(|e,a|{
+            let resolver=e.call_method(a,"getContentResolver","()Landroid/content/ContentResolver;",&[])?.l()?;
+            let raw=e.new_string(uri)?;
+            let url=e.call_static_method("android/net/Uri","parse","(Ljava/lang/String;)Landroid/net/Uri;",&[(&raw).into()])?.l()?;
+            let size=e.new_object("android/util/Size","(II)V",&[JValue::Int(180),JValue::Int(132)])?;
+            let bitmap=e.call_method(resolver,"loadThumbnail","(Landroid/net/Uri;Landroid/util/Size;Landroid/os/CancellationSignal;)Landroid/graphics/Bitmap;",&[(&url).into(),(&size).into(),(&JObject::null()).into()])?.l()?;
+            let w=e.call_method(&bitmap,"getWidth","()I",&[])?.i()?;
+            let h=e.call_method(&bitmap,"getHeight","()I",&[])?.i()?;
+            ensure!((1..=640).contains(&w)&&(1..=640).contains(&h),"Invalid preview dimensions");
+            let pixels=e.new_int_array(w*h)?;
+            e.call_method(&bitmap,"getPixels","([IIIIIII)V",&[(&pixels).into(),0.into(),w.into(),0.into(),0.into(),w.into(),h.into()])?;
+            let mut argb=vec![0i32;(w*h) as usize];
+            e.get_int_array_region(pixels,0,&mut argb)?;
+            e.call_method(&bitmap,"recycle","()V",&[])?;
+            let rgba=argb.into_iter().flat_map(|color|color.rotate_left(8).to_be_bytes()).collect::<Vec<u8>>();
+            Ok(eframe::egui::ColorImage::from_rgba_unmultiplied([w as usize,h as usize],&rgba))
+        })
+    }
+}

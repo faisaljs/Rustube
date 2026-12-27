@@ -12,6 +12,7 @@ doctest = false
 
 [target.'cfg(target_os = "android")'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+social-extract = { path = "../crates/social-extract" }
 anyhow = "1"
 zip.workspace = true
 youtube-extract = { path = "../crates/youtube-extract" }
@@ -20,5 +21,7 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 eframe = { version = "0.38.1", default-features = false, features = ["android-native-activity", "default_fonts", "glow"] }
+# Rasterize Android's bitmap emoji in downloaded filenames.
+epaint = { version = "0.38.1", features = ["color_fonts"] }
 winit = {version = "0.30", default-features = false, features = ["android-native-activity"] }
 jni = "0.21"

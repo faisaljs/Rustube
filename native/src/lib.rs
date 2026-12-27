@@ -33,19 +33,71 @@ fn android_main(app: AndroidApp) {
     if let Err(err) = eframe::run_native(
         "Rustube",
         options,
-        Box::new(move |_| Ok(Box::new(Rustube::new(android)))),
+        Box::new(move |cc| {
+            ui::fonts(&cc.egui_ctx);
+            Ok(Box::new(Rustube::new(android)))
+        }),
     ) {
         eprintln!("Rustube UI: {err}");
     }
 }
 
-fn link_in(text: &str) -> String {
-    text.split_whitespace()
-        .find(|s| s.starts_with("https://") || youtube_extract::client::extract_video_id(s).is_ok())
-        .unwrap_or(text.trim())
-        .chars()
-        .take(4096)
-        .collect()
+fn links_in(text: &str) -> Vec<String> {
+    let mut links = Vec::new();
+    for token in text.split_whitespace() {
+        let Some(offset) = token.find("https://").or_else(|| token.find("http://")) else {
+            continue;
+        };
+        let raw =
+            token[offset..].trim_end_matches(['.', ',', ';', ')', ']', '>', '"', '\'', '!', '。']);
+        if raw.len() > 8192 {
+            continue;
+        }
+        let Ok(mut url) = reqwest::Url::parse(raw) else {
+            continue;
+        };
+        if url.scheme() == "http" {
+            let _ = url.set_scheme("https");
+        }
+        if social_extract::validate(&url).is_err() {
+            continue;
+        }
+        let link = url.to_string();
+        if !links.contains(&link) {
+            links.push(link)
+        }
+        if links.len() >= 50 {
+            break;
+        }
+    }
+    if links.is_empty()
+        && let Ok(id) = youtube_extract::client::extract_video_id(text.trim())
+    {
+        links.push(format!("https://youtu.be/{id}"));
+    }
+    links
+}
+fn source(link: &str) -> String {
+    let Ok(url) = reqwest::Url::parse(link) else {
+        return "YouTube".into();
+    };
+    match social_extract::platform(&url) {
+        "Web" => {
+            let host = url.host_str().unwrap_or("Web").trim_start_matches("www.");
+            if host.len() > 22 {
+                let suffix = host
+                    .rmatch_indices('.')
+                    .nth(1)
+                    .map(|(i, _)| &host[i + 1..])
+                    .unwrap_or(host);
+                if suffix != host {
+                    return format!("…{suffix}");
+                }
+            }
+            host.to_owned()
+        }
+        name => name.to_owned(),
+    }
 }
 struct Running {
     link: String,
@@ -56,13 +108,15 @@ struct Running {
     fraction: f32,
 }
 struct Rustube {
-    art: Option<eframe::egui::TextureHandle>,
+    view: ui::View,
     android: Android,
     input: String,
     mode: Mode,
     notice: String,
     queue: VecDeque<(String, Mode)>,
     current: Option<Running>,
+    queue_changed: bool,
+    paused: bool,
     history: Vec<Saved>,
 }
 impl Rustube {
@@ -71,45 +125,86 @@ impl Rustube {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let input = link_in(&android.shared().unwrap_or_default());
+        let queue: VecDeque<(String, Mode)> = std::fs::read(android.root.join("queue.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let input = links_in(&android.shared().unwrap_or_default()).join(" ");
         Self {
-            art: None,
+            view: ui::View::default(),
             android,
             input,
             mode: Mode::Best,
             notice: String::new(),
-            queue: VecDeque::new(),
+            paused: !queue.is_empty(),
+            queue,
+            queue_changed: false,
             current: None,
             history,
         }
     }
     fn enqueue(&mut self) {
-        let link = link_in(&self.input);
-        if !link.starts_with("https://")
-            && youtube_extract::client::extract_video_id(&link).is_err()
-        {
-            self.notice = "Paste a YouTube link or an HTTPS media URL.".into();
+        let links = links_in(&self.input);
+        if links.is_empty() {
+            self.notice = "Paste a public post or media link first.".into();
             return;
         }
-        if self
-            .queue
-            .iter()
-            .any(|(s, m)| s == &link && *m == self.mode)
-            || self
-                .current
-                .as_ref()
-                .is_some_and(|j| j.link == link && j.mode == self.mode)
-        {
-            self.notice = "This download is already in the queue.".into();
+        let mut added = false;
+        for link in links {
+            if self
+                .queue
+                .iter()
+                .any(|(s, m)| s == &link && *m == self.mode)
+                || self
+                    .current
+                    .as_ref()
+                    .is_some_and(|j| j.link == link && j.mode == self.mode)
+            {
+                continue;
+            }
+            self.queue.push_back((link, self.mode));
+            added = true;
+        }
+        if !added {
+            self.notice = "Already queued.".into();
             return;
         }
         self.notice.clear();
-        self.queue.push_back((link, self.mode));
+        self.queue_changed = true;
         self.input.clear();
         self.start();
     }
+    fn persist_history(android: &Android, history: &[Saved]) {
+        let tmp = android.root.join("saved.tmp");
+        if let Ok(data) = serde_json::to_vec(history)
+            && std::fs::write(&tmp, data).is_ok()
+        {
+            let _ = std::fs::rename(tmp, android.root.join("saved.json"));
+        }
+    }
+    fn persist_queue(&mut self) {
+        if !self.queue_changed {
+            return;
+        }
+        self.queue_changed = false;
+        let jobs = self
+            .current
+            .iter()
+            .filter(|job| !job.cancel.load(Ordering::Relaxed))
+            .map(|job| (&job.link, job.mode))
+            .chain(self.queue.iter().map(|(link, mode)| (link, *mode)))
+            .collect::<Vec<_>>();
+        let tmp = self.android.root.join("queue.tmp");
+        if let Ok(bytes) = serde_json::to_vec(&jobs)
+            && std::fs::write(&tmp, bytes).is_ok()
+            && std::fs::rename(tmp, self.android.root.join("queue.json")).is_ok()
+        {
+            return;
+        }
+        self.notice = "Could not save this queue for next launch.".into();
+    }
     fn start(&mut self) {
-        if self.current.is_some() {
+        if self.paused || self.current.is_some() {
             return;
         }
         let Some((link, mode)) = self.queue.pop_front() else {
@@ -159,14 +254,10 @@ impl Rustube {
                 Ok(Update::Saved(item)) => {
                     self.history.insert(0, item);
                     self.history.truncate(100);
-                    let tmp = self.android.root.join("saved.tmp");
-                    if let Ok(data) = serde_json::to_vec(&self.history) {
-                        if std::fs::write(&tmp, data).is_ok() {
-                            let _ = std::fs::rename(tmp, self.android.root.join("saved.json"));
-                        }
-                    }
-                    break;
+                    self.view.saved();
+                    Self::persist_history(&self.android, &self.history);
                 }
+                Ok(Update::Done) => break,
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 event => {
                     self.notice = match event {
@@ -182,6 +273,7 @@ impl Rustube {
             }
         }
         self.current = None;
+        self.queue_changed = true;
         self.start();
     }
 }

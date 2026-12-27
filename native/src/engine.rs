@@ -1,6 +1,7 @@
 use crate::android::Android;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use social_extract::{self as social, Kind};
 use std::{
     fs::{self, File},
     io::Write,
@@ -15,7 +16,7 @@ use std::{
 };
 use youtube_extract::client;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     Best,
     Hd,
@@ -41,6 +42,7 @@ pub struct Saved {
 pub enum Update {
     Stage(String, f32),
     Saved(Saved),
+    Done,
     Failed(String),
 }
 
@@ -61,41 +63,27 @@ impl Job {
     }
 
     pub fn run(&self, android: &Android, rt: &tokio::runtime::Runtime) {
-        let started = std::time::Instant::now();
         let dir = android.root.join("transfer");
-        let result = (|| -> Result<Saved> {
+        let result = (|| -> Result<()> {
             if dir.exists() {
                 fs::remove_dir_all(&dir)?;
             }
             fs::create_dir_all(&dir)?;
             self.report("Connecting…", 0.);
             self.check()?;
-            let (title, ext, mime) = if let Ok(id) = client::extract_video_id(&self.link) {
-                self.report("Looking for available streams…", 0.);
-                rt.block_on(self.cancelable(self.public_stream(&id, &dir, android)))?
+            if let Ok(id) = client::extract_video_id(&self.link) {
+                self.report("Finding video and audio…", 0.);
+                let (title, ext, mime) =
+                    rt.block_on(self.cancelable(self.public_stream(&id, &dir, android)))?;
+                self.publish(android, &dir, &title, ext, mime)?;
             } else {
-                rt.block_on(self.cancelable(self.direct(&self.link, &dir, android)))?
-            };
-            self.check()?;
-            self.report("Saving to Downloads…", 1.);
-            let output = dir.join(format!("output.{ext}"));
-            let name = format!("{}.{}", stem(&title), ext);
-            let bytes = output.metadata()?.len();
-            let uri = android.publish(&output, &name, mime)?;
-            eprintln!(
-                "Rustube saved {ext} bytes={bytes} total_ms={}",
-                started.elapsed().as_millis()
-            );
-            Ok(Saved {
-                title: name,
-                uri,
-                mime: mime.to_string(),
-                bytes,
-            })
+                rt.block_on(self.cancelable(self.post(&dir, android)))?;
+            }
+            Ok(())
         })();
         let _ = fs::remove_dir_all(dir);
         let _ = self.events.send(match result {
-            Ok(saved) => Update::Saved(saved),
+            Ok(()) => Update::Done,
             Err(e) => Update::Failed(if self.check().is_err() {
                 "Canceled".into()
             } else {
@@ -103,7 +91,105 @@ impl Job {
             }),
         });
     }
-
+    fn publish(
+        &self,
+        android: &Android,
+        dir: &Path,
+        title: &str,
+        ext: &str,
+        mime: &str,
+    ) -> Result<()> {
+        self.check()?;
+        self.report("Saving to Downloads…", 1.);
+        let output = dir.join(format!("output.{ext}"));
+        let name = format!("{}.{}", stem(title), ext);
+        let bytes = output.metadata()?.len();
+        let uri = android.publish(&output, &name, mime)?;
+        let _ = self.events.send(Update::Saved(Saved {
+            title: name,
+            uri,
+            mime: mime.to_owned(),
+            bytes,
+        }));
+        Ok(())
+    }
+    async fn post(&self, dir: &Path, android: &Android) -> Result<()> {
+        let source = youtube_extract::decode::media_url(&self.link)?;
+        let http = client::transfer_client()?;
+        self.report("Finding public media…", 0.);
+        let mut post = social::resolve(&http, &source).await?;
+        if self.mode == Mode::Audio {
+            post.assets.retain(|a| a.kind != Kind::Image);
+        }
+        let count = post.assets.len();
+        ensure!(
+            count > 0,
+            "This post contains photos only. Choose Original."
+        );
+        for (i, asset) in post.assets.into_iter().enumerate() {
+            self.check()?;
+            let label = if count == 1 {
+                "Downloading".to_owned()
+            } else {
+                format!("File {} of {count}", i + 1)
+            };
+            self.report(format!("{label}…"), 0.);
+            let response = match asset.response {
+                Some(res) => res,
+                None => social::request(&http, &asset.url, Some(&source)).await?,
+            };
+            let stage = dir.join(i.to_string());
+            fs::create_dir(&stage)?;
+            let (ext, mime) = if social::mime(&response)
+                .to_ascii_lowercase()
+                .contains("mpegurl")
+                || response.url().path().ends_with(".m3u8")
+            {
+                let separate =
+                    social::hls::download(&http, response, &source, &stage, |done, n| {
+                        self.report(
+                            format!("{label} · {done}/{n} segments"),
+                            done as f32 / n as f32,
+                        );
+                    })
+                    .await?;
+                if self.mode == Mode::Audio {
+                    self.ffmpeg(
+                        android,
+                        &stage,
+                        &[
+                            "-i",
+                            if separate { "sound" } else { "picture" },
+                            "-vn",
+                            "-c:a",
+                            "libmp3lame",
+                            "-q:a",
+                            "2",
+                            "output.mp3",
+                        ],
+                    )?;
+                    ("mp3", "audio/mpeg")
+                } else {
+                    let mut args = vec!["-i", "picture"];
+                    if separate {
+                        args.extend(["-i", "sound", "-map", "0:v:0", "-map", "1:a:0"]);
+                    }
+                    args.extend(["-c", "copy", "output.mp4"]);
+                    self.ffmpeg(android, &stage, &args)?;
+                    ("mp4", "video/mp4")
+                }
+            } else {
+                self.direct(response, &stage, android, &label).await?
+            };
+            let mut title = stem(&post.title);
+            if count > 1 {
+                title.push_str(&format!(" - {}", i + 1));
+            }
+            self.publish(android, &stage, &title, ext, mime)?;
+            fs::remove_dir_all(stage)?;
+        }
+        Ok(())
+    }
     // Drop pending HTTP work on cancel even while the server has stopped sending bytes.
     async fn cancelable<T>(&self, task: impl Future<Output = Result<T>>) -> Result<T> {
         tokio::pin!(task);
@@ -121,7 +207,7 @@ impl Job {
         dir: &Path,
         android: &Android,
     ) -> Result<(String, &'static str, &'static str)> {
-        use youtube_extract::{decode::streams, transfer::copy_track};
+        use youtube_extract::decode::streams;
         let http = client::transfer_client()?;
         let start = std::time::Instant::now();
         let info = tokio::time::timeout(Duration::from_secs(18), streams(&http, id))
@@ -141,6 +227,17 @@ impl Job {
             info.formats.len(),
             start.elapsed().as_millis()
         );
+        self.prepare_media(&http, &info, dir, android).await
+    }
+
+    async fn prepare_media(
+        &self,
+        http: &reqwest::Client,
+        info: &youtube_extract::VideoInfo,
+        dir: &Path,
+        android: &Android,
+    ) -> Result<(String, &'static str, &'static str)> {
+        use youtube_extract::transfer::copy_track;
         self.check()?;
         let audio = info
             .formats
@@ -203,7 +300,7 @@ impl Job {
         let progress = std::cell::RefCell::new(&mut report);
         let picture = async {
             if let Some(v) = video {
-                copy_track(&http, v, File::create(dir.join("video"))?, |n| {
+                copy_track(http, v, File::create(dir.join("video"))?, |n| {
                     progress.borrow_mut()(0, n)
                 })
                 .await?;
@@ -212,7 +309,7 @@ impl Job {
         };
         let sound = async {
             if need_audio {
-                copy_track(&http, audio, File::create(dir.join("audio"))?, |n| {
+                copy_track(http, audio, File::create(dir.join("audio"))?, |n| {
                     progress.borrow_mut()(1, n)
                 })
                 .await?;
@@ -236,7 +333,7 @@ impl Job {
                     "output.mp3",
                 ],
             )?;
-            return Ok((info.title, "mp3", "audio/mpeg"));
+            return Ok((info.title.clone(), "mp3", "audio/mpeg"));
         };
         let mp4 = v.mime_type.starts_with("video/mp4")
             && (!need_audio || audio.mime_type.starts_with("audio/mp4"));
@@ -260,37 +357,26 @@ impl Job {
         } else {
             fs::rename(dir.join("video"), dir.join(output))?;
         }
-        Ok((info.title, ext, mime))
+        Ok((info.title.clone(), ext, mime))
     }
 
     async fn direct(
         &self,
-        link: &str,
+        mut resp: reqwest::Response,
         dir: &Path,
         android: &Android,
-    ) -> Result<(String, &'static str, &'static str)> {
-        let url = youtube_extract::decode::media_url(link)?;
-        let mut resp = client::transfer_client()?
-            .get(url.clone())
-            .send()
-            .await
-            .context("Could not reach the media server.")?
-            .error_for_status()
-            .map_err(|e| e.without_url())?;
-        ensure!(
-            resp.status() == reqwest::StatusCode::OK,
-            "The server returned only part of this file."
-        );
-        let mime = resp
-            .headers()
-            .get("content-type")
-            .and_then(|x| x.to_str().ok())
-            .unwrap_or("")
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim();
-        let (ext, kind) = match mime {
+        label: &str,
+    ) -> Result<(&'static str, &'static str)> {
+        let mime = social::mime(&resp).to_ascii_lowercase();
+        let (ext, kind) = match mime.as_str() {
+            "image/jpeg" | "image/jpg" => ("jpg", "image/jpeg"),
+            "image/webp" => ("webp", "image/webp"),
+            "image/png" => ("png", "image/png"),
+            "image/gif" => ("gif", "image/gif"),
+            "image/avif" => ("avif", "image/avif"),
+            "image/heic" => ("heic", "image/heic"),
+            "audio/aac" => ("aac", "audio/aac"),
+            "audio/opus" => ("opus", "audio/opus"),
             "video/mp4" => ("mp4", "video/mp4"),
             "video/webm" => ("webm", "video/webm"),
             "video/quicktime" => ("mov", "video/quicktime"),
@@ -303,11 +389,10 @@ impl Job {
             "audio/flac" => ("flac", "audio/flac"),
             _ => bail!("This link did not return a supported video or audio file."),
         };
-        let title = url
-            .path_segments()
-            .and_then(|mut s| s.next_back())
-            .unwrap_or("Media");
-        let title = title.rsplit_once('.').map_or(title, |s| s.0).to_owned();
+        ensure!(
+            self.mode != Mode::Audio || !kind.starts_with("image/"),
+            "Photos cannot be converted to MP3. Choose Original."
+        );
         let total = resp.content_length().unwrap_or_default();
         let mut file = File::create(dir.join(format!("output.{ext}")))?;
         let mut bytes = 0;
@@ -323,7 +408,7 @@ impl Job {
             bytes += chunk.len() as u64;
             if tick.elapsed().as_millis() > 200 {
                 self.report(
-                    format!("Downloading   {:.1} MB", bytes as f32 / 1e6),
+                    format!("{label} · {:.1} MB", bytes as f32 / 1e6),
                     if total == 0 {
                         0.
                     } else {
@@ -353,9 +438,9 @@ impl Job {
                     "output.mp3",
                 ],
             )?;
-            return Ok((title, "mp3", "audio/mpeg"));
+            return Ok(("mp3", "audio/mpeg"));
         }
-        Ok((title, ext, kind))
+        Ok((ext, kind))
     }
 
     fn ffmpeg(&self, android: &Android, dir: &Path, args: &[&str]) -> Result<()> {

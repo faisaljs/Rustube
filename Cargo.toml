@@ -1,9 +1,9 @@
 [workspace]
-members = ["native", "crates/youtube-extract", "tools/pack-ffmpeg"]
+members = ["native", "crates/youtube-extract", "crates/social-extract", "tools/pack-ffmpeg"]
 resolver = "2"
 
 [workspace.package]
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.6"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
