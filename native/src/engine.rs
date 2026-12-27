@@ -61,6 +61,7 @@ impl Job {
     }
 
     pub fn run(&self, android: &Android, rt: &tokio::runtime::Runtime) {
+        let started = std::time::Instant::now();
         let dir = android.root.join("transfer");
         let result = (|| -> Result<Saved> {
             if dir.exists() {
@@ -93,6 +94,10 @@ impl Job {
             let name = format!("{}.{}", stem(&title), ext);
             let bytes = output.metadata()?.len();
             let uri = android.publish(&output, &name, mime)?;
+            eprintln!(
+                "Rustube saved {ext} bytes={bytes} total_ms={}",
+                started.elapsed().as_millis()
+            );
             Ok(Saved {
                 title: name,
                 uri,
@@ -128,65 +133,145 @@ impl Job {
         dir: &Path,
         android: &Android,
     ) -> Result<(String, &'static str, &'static str)> {
-        let info = tokio::time::timeout(
-            Duration::from_secs(12),
-            youtube_extract::decode::extract(id),
-        )
-        .await
-        .context("YouTube took too long to respond.")?
-        .context("Could not read this YouTube link.")?;
+        use youtube_extract::{decode::streams, transfer::copy_track};
+        let http = client::transfer_client()?;
+        let start = std::time::Instant::now();
+        let info = tokio::time::timeout(Duration::from_secs(18), streams(&http, id))
+            .await
+            .context("YouTube took too long to respond.")?
+            .map_err(|e| match e {
+                youtube_extract::ExtractError::Api(reason) => anyhow::anyhow!("{}", reason),
+                youtube_extract::ExtractError::NoFormats => {
+                    anyhow::anyhow!("No supported public YouTube streams are available.")
+                }
+                _ => anyhow::anyhow!(
+                    "Could not reach the YouTube player. Check your connection and retry."
+                ),
+            })?;
+        eprintln!(
+            "Rustube formats={} lookup_ms={}",
+            info.formats.len(),
+            start.elapsed().as_millis()
+        );
         self.check()?;
         let audio = info
             .formats
             .iter()
             .filter(|f| f.has_audio)
-            .max_by_key(|f| (!f.has_video, f.bitrate));
-        let separate_audio = audio.filter(|f| !f.has_video);
-        let stream = if self.mode == Mode::Audio {
-            audio
+            .max_by_key(|f| {
+                (
+                    !f.has_video,
+                    self.mode != Mode::Audio && f.mime_type.starts_with("audio/mp4"),
+                    f.bitrate,
+                )
+            })
+            .context("YouTube did not return a usable audio track.")?;
+        let video = if self.mode == Mode::Audio {
+            None
         } else {
-            info.formats
-                .iter()
-                .filter(|f| {
-                    f.has_video
-                        && (f.has_audio || separate_audio.is_some())
-                        && (self.mode == Mode::Best || f.height.is_some_and(|h| h <= 720))
+            Some(
+                info.formats
+                    .iter()
+                    .filter(|f| {
+                        f.has_video
+                            && (f.has_audio || !audio.has_video)
+                            && (self.mode == Mode::Best || f.height.is_some_and(|h| h <= 720))
+                    })
+                    .max_by_key(|f| {
+                        (
+                            f.height,
+                            f.mime_type.contains("avc1"),
+                            f.fps,
+                            f.has_audio,
+                            f.bitrate,
+                        )
+                    })
+                    .context("No public video stream at this quality. Try Best video.")?,
+            )
+        };
+        let need_audio = video.is_none_or(|v| !v.has_audio);
+        let mut counts = [0u64; 2];
+        let total = video.and_then(|v| v.content_length).unwrap_or_default()
+            + if need_audio {
+                audio.content_length.unwrap_or_default()
+            } else {
+                0
+            };
+        let mut tick = std::time::Instant::now();
+        let mut report = |index: usize, n: u64| {
+            counts[index] = n;
+            if tick.elapsed().as_millis() >= 180 {
+                let bytes = counts[0] + counts[1];
+                let fraction = (bytes as f32 / total.max(1) as f32).min(0.96);
+                self.report(
+                    format!("Downloading   {:.1} MB", bytes as f32 / 1e6),
+                    fraction,
+                );
+                tick = std::time::Instant::now();
+            }
+        };
+        self.report("Downloading…", 0.);
+        // Both futures are polled on this worker. Keep a single aggregate progress counter.
+        let progress = std::cell::RefCell::new(&mut report);
+        let picture = async {
+            if let Some(v) = video {
+                copy_track(&http, v, File::create(dir.join("video"))?, |n| {
+                    progress.borrow_mut()(0, n)
                 })
-                .max_by_key(|f| (f.height, f.has_audio, f.bitrate))
-        }
-        .context("This preview couldn't find a usable YouTube stream for this format.")?;
-        let url = stream.url.as_deref().context("Missing video URL.")?;
-        if !stream.has_audio {
-            let sound = separate_audio
-                .and_then(|a| a.url.as_deref())
-                .context("Missing audio URL.")?;
-            let video_dir = dir.join("video");
-            let audio_dir = dir.join("audio");
-            fs::create_dir_all(&video_dir)?;
-            fs::create_dir_all(&audio_dir)?;
-            let (_, video_ext, _) = self.direct(url, &video_dir, android).await?;
-            self.check()?;
-            let (_, audio_ext, _) = self.direct(sound, &audio_dir, android).await?;
+                .await?;
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let sound = async {
+            if need_audio {
+                copy_track(&http, audio, File::create(dir.join("audio"))?, |n| {
+                    progress.borrow_mut()(1, n)
+                })
+                .await?;
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        tokio::try_join!(picture, sound)?;
+        self.check()?;
+        let Some(v) = video else {
             self.ffmpeg(
                 android,
                 dir,
                 &[
                     "-i",
-                    &format!("video/output.{video_ext}"),
-                    "-i",
-                    &format!("audio/output.{audio_ext}"),
-                    "-map",
-                    "0:v:0",
-                    "-map",
-                    "1:a:0",
-                    "-c",
-                    "copy",
-                    "output.mkv",
+                    "audio",
+                    "-vn",
+                    "-c:a",
+                    "libmp3lame",
+                    "-q:a",
+                    "2",
+                    "output.mp3",
                 ],
             )?;
-            return Ok((info.title, "mkv", "video/x-matroska"));
+            return Ok((info.title, "mp3", "audio/mpeg"));
+        };
+        let mp4 = v.mime_type.starts_with("video/mp4")
+            && (!need_audio || audio.mime_type.starts_with("audio/mp4"));
+        let (ext, mime) = if mp4 {
+            ("mp4", "video/mp4")
+        } else if v.has_audio && v.mime_type.starts_with("video/webm") {
+            ("webm", "video/webm")
+        } else {
+            ("mkv", "video/x-matroska")
+        };
+        let output = format!("output.{ext}");
+        if need_audio {
+            self.ffmpeg(
+                android,
+                dir,
+                &[
+                    "-i", "video", "-i", "audio", "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+                    &output,
+                ],
+            )?;
+        } else {
+            fs::rename(dir.join("video"), dir.join(output))?;
         }
-        let (_, ext, mime) = self.direct(url, dir, android).await?;
         Ok((info.title, ext, mime))
     }
 

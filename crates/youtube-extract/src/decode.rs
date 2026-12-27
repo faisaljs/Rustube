@@ -7,19 +7,10 @@ pub async fn extract(input: &str) -> Result<VideoInfo> {
         Ok(id) => id,
         Err(_) => return direct(&http, input.trim()).await,
     };
-    let mut last = ExtractError::NoFormats;
-    for profile in client::clients() {
-        match client::player_request(&http, &profile, &video_id)
-            .await
-            .and_then(|player| formats::parse_video_info(&video_id, &player))
-        {
-            Ok(mut info) => {
-                sort_formats(&mut info.formats);
-                return Ok(info);
-            }
-            Err(err) => last = err,
-        }
-    }
+    let last = match streams(&http, &video_id).await {
+        Ok(info) => return Ok(info),
+        Err(err) => err,
+    };
     // Public metadata can still be displayed when no downloadable source exists.
     let response = http
         .get(format!("https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{video_id}&format=json"))
@@ -37,6 +28,14 @@ pub async fn extract(input: &str) -> Result<VideoInfo> {
         duration_seconds: None,
         formats: vec![],
     })
+}
+
+/// Only return actual media. The desktop preview can fall back to oEmbed separately.
+pub async fn streams(http: &Client, id: &str) -> Result<VideoInfo> {
+    let player = client::player_request(http, id).await?;
+    let mut info = formats::parse_video_info(id, &player)?;
+    sort_formats(&mut info.formats);
+    Ok(info)
 }
 
 fn sort_formats(formats: &mut [Format]) {
@@ -160,11 +159,24 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires internet"]
     async fn public_metadata() {
-        let info = extract("https://www.youtube.com/watch?v=jNQXAC9IVRw")
-            .await
-            .unwrap();
+        let http = client::transfer_client().unwrap();
+        let info = streams(&http, "jNQXAC9IVRw").await.unwrap();
         assert!(!info.title.is_empty());
         println!("{} ({} formats)", info.title, info.formats.len());
+        for kind in ["audio/mp4", "video/mp4"] {
+            let track = info
+                .formats
+                .iter()
+                .find(|f| f.mime_type.starts_with(kind))
+                .expect("missing MP4 track");
+            let mut bytes = Vec::new();
+            let count = crate::transfer::copy_track(&http, track, &mut bytes, |_| {})
+                .await
+                .unwrap();
+            assert_eq!(&bytes[4..8], b"ftyp");
+            assert_eq!(track.content_length, Some(count));
+            println!("{kind} received {count} bytes");
+        }
     }
 }
 

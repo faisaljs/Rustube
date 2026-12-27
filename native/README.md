@@ -4,13 +4,15 @@ This directory is a standalone Android project. The preview installs as `com.ytd
 
 ## Try the preview
 
-1. Copy a public HTTPS media link and tap **Paste**. Sharing plain text to Rustube Preview also works on a fresh launch. If Android reuses the current activity and the link does not appear, use **Paste**.
-2. Pick **Original** to keep the file or **MP3** to extract audio. Tap **Download**. You can queue more links or cancel the active transfer.
+1. Copy a public YouTube or HTTPS media link and tap **Paste**. Sharing plain text to Rustube Preview also works on a fresh launch. If Android reuses the current activity and the link does not appear, use **Paste**.
+2. Pick **Best video** or **720p** for YouTube, **Original** for a direct file, or **MP3** for audio. The 720p option caps the height at 720 pixels. Tap **Download**. You can queue more links or cancel the active transfer.
 3. Find the result in **Downloads/Rustube**. **Open** sends the file to a compatible player on the device.
 
 The queue runs while the app process is alive. Keep it open during transfers. Completed file references persist in private storage for the last 100 items. The queue does not yet survive process death.
 
-YouTube support is experimental. The Rust extractor can handle usable HTTPS streams, including separate audio and video tracks. The **720p** option limits the height. Some player responses contain metadata without usable streams. **Open in Rustube 0.3** sends the video link to the separately installed original app for those cases. You choose whether to use it. The preview does not start a download there.
+YouTube support is experimental. The Rust extractor reads the anonymous watch session and requests the available streams. It downloads audio and video concurrently, checks the byte ranges and retries interrupted requests. FFmpeg joins compatible MP4 tracks without re-encoding, uses MKV for mixed formats and converts audio to MP3. Sign-in requests, ongoing live streams, protected tracks and responses without usable URLs are unsupported. If a link fails, **Open in Rustube 0.3** sends it to the separately installed original app when you tap the button.
+
+The extractor checks run with `cargo test --locked -p youtube-extract` from the repository root. Append `-- --include-ignored --nocapture` to download the short public test clips and verify the YouTube tracks across multiple HTTP requests.
 
 ## Build on Linux x86-64
 

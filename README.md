@@ -1,6 +1,6 @@
 # Rustube
 
-The [Rust Android preview](native/README.md) lives in `native/` on the `rust-rewrite` branch. It builds independently and installs alongside version 0.3.0. Direct media downloads and MP3 conversion work on the Redmi 8. YouTube stream extraction is still experimental.
+The [Rust Android preview](native/README.md) lives in `native/` on the `rust-rewrite` branch. It builds independently and installs alongside version 0.3.0. The preview can save public YouTube streams, direct media files and MP3 audio. Support depends on the formats the public player returns.
 
 ## Original Android app (0.3.0)
 
@@ -52,11 +52,11 @@ npm run build
 # Optional with Playwright and its Chromium browser installed
 node scripts/mobile-smoke.cjs
 cargo test --locked -p youtube-extract
-# Also run live public metadata and direct media tests
+# Include live YouTube track downloads and the direct media check
 cargo test --locked -p youtube-extract -- --include-ignored --nocapture
 ```
 
-The Rust extractor tests cover the separate desktop path. The mobile UI smoke test simulates native commands. The build runs `python3 scripts/check-engine.py Rustube-arm64.apk` to verify packaged payloads.
+The Rust extractor tests cover the library shared by the desktop app and Rust Android preview. The mobile UI smoke test simulates native commands for 0.3.0. The 0.3.0 build runs `python3 scripts/check-engine.py Rustube-arm64.apk` to verify packaged payloads.
 
 ## Code map
 
