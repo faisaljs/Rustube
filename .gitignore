@@ -1,18 +1,12 @@
-node_modules/
 target/
-dist/
-src-tauri/gen/schemas/
 *.keystore
 *.jks
 *.idsig
 *.apk
-src-tauri/gen/android/.gradle/
-src-tauri/gen/android/.tauri/
-src-tauri/gen/android/build/
-src-tauri/gen/android/buildSrc/.gradle/
-src-tauri/gen/android/buildSrc/build/
-src-tauri/gen/android/app/build/
-src-tauri/gen/android/app/runtimeLibs/
-src-tauri/gen/android/app/src/main/assets/node-LICENSE.txt
-src-tauri/gen/android/app/src/main/java/com/ytdl/app/generated/
-src-tauri/gen/android/app/src/main/jniLibs/
+*.apk.sha256
+.env
+/local.properties
+# Local build caches from the v0.3 checkout
+/node_modules/
+/dist/
+/src-tauri/gen/

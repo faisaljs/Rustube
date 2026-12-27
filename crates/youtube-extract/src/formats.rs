@@ -40,15 +40,17 @@ pub fn parse_video_info(video_id: &str, player: &Value) -> Result<VideoInfo> {
             .and_then(|s| s.get("reason"))
             .and_then(|r| r.as_str())
             .unwrap_or("unknown");
-        return Err(ExtractError::Api(format!(
-            "playability: {} ({})",
-            reason, status
-        )));
+        return Err(ExtractError::Api(reason.to_owned()));
     }
 
     let details = player
         .get("videoDetails")
         .ok_or_else(|| ExtractError::Api("missing videoDetails".into()))?;
+    if details["isLive"].as_bool() == Some(true) {
+        return Err(ExtractError::Api(
+            "Wait for the live broadcast to finish.".into(),
+        ));
+    }
 
     let title = details
         .get("title")
@@ -94,7 +96,16 @@ pub fn parse_video_info(video_id: &str, player: &Value) -> Result<VideoInfo> {
         .and_then(|s| s.get("adaptiveFormats"))
         .and_then(|f| f.as_array())
     {
+        let has_default = fmts
+            .iter()
+            .any(|f| f["audioTrack"]["audioIsDefault"] == true);
         for f in fmts {
+            if has_default
+                && f.get("audioTrack").is_some()
+                && f["audioTrack"]["audioIsDefault"] != true
+            {
+                continue;
+            }
             let has_video = f
                 .get("mimeType")
                 .and_then(|m| m.as_str())
@@ -136,6 +147,9 @@ pub fn parse_video_info(video_id: &str, player: &Value) -> Result<VideoInfo> {
 }
 
 fn parse_format(f: &Value, has_video: bool, has_audio: bool) -> Option<Format> {
+    if f.get("drmFamilies").is_some() || f.get("drmTrackType").is_some() {
+        return None;
+    }
     let itag = f.get("itag").and_then(|v| v.as_u64())? as u32;
     let mime_type = f
         .get("mimeType")

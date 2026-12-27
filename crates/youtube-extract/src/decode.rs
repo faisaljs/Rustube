@@ -1,59 +1,15 @@
-use crate::{ExtractError, Format, Result, VideoInfo, client, formats};
-use reqwest::{Client, Url};
+use crate::{Result, VideoInfo, client, formats};
+use reqwest::Client;
 
-pub async fn extract(input: &str) -> Result<VideoInfo> {
-    let http = client::default_http_client()?;
-    let video_id = match client::extract_video_id(input) {
-        Ok(id) => id,
-        Err(_) => return direct(&http, input.trim()).await,
-    };
-    let mut last = ExtractError::NoFormats;
-    for profile in client::clients() {
-        match client::player_request(&http, &profile, &video_id)
-            .await
-            .and_then(|player| formats::parse_video_info(&video_id, &player))
-        {
-            Ok(mut info) => {
-                sort_formats(&mut info.formats);
-                return Ok(info);
-            }
-            Err(err) => last = err,
-        }
-    }
-    // Public metadata can still be displayed when no downloadable source exists.
-    let response = http
-        .get(format!("https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{video_id}&format=json"))
-        .send()
-        .await?;
-    if !response.status().is_success() {
-        return Err(last);
-    }
-    let meta: serde_json::Value = response.json().await?;
-    Ok(VideoInfo {
-        id: video_id,
-        title: meta["title"].as_str().ok_or(last)?.into(),
-        author: meta["author_name"].as_str().unwrap_or_default().into(),
-        thumbnail: meta["thumbnail_url"].as_str().unwrap_or_default().into(),
-        duration_seconds: None,
-        formats: vec![],
-    })
+pub async fn streams(http: &Client, id: &str) -> Result<VideoInfo> {
+    let player = client::player_request(http, id).await?;
+    formats::parse_video_info(id, &player)
 }
 
-fn sort_formats(formats: &mut [Format]) {
-    use std::cmp::Reverse;
-    formats.sort_by_key(|f| {
-        (
-            !(f.has_video && f.has_audio),
-            Reverse(f.height.unwrap_or(0)),
-            Reverse(f.bitrate.unwrap_or(0)),
-            f.itag,
-        )
-    });
-}
-
-fn media_url(input: &str) -> Result<Url> {
-    let invalid = || ExtractError::InvalidUrl("Use a YouTube link or an HTTPS media file.".into());
-    let url = Url::parse(input).map_err(|_| invalid())?;
+pub fn media_url(input: &str) -> Result<reqwest::Url> {
+    let invalid =
+        || crate::ExtractError::InvalidUrl("Use a YouTube link or an HTTPS media file.".into());
+    let url = reqwest::Url::parse(input).map_err(|_| invalid())?;
     if url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
@@ -66,56 +22,6 @@ fn media_url(input: &str) -> Result<Url> {
         return Err(invalid());
     }
     Ok(url)
-}
-
-async fn direct(http: &Client, input: &str) -> Result<VideoInfo> {
-    let url = media_url(input)?;
-    // Read only response headers. Some media hosts reject HEAD.
-    let res = http.get(url.clone()).send().await?.error_for_status()?;
-    let mime = res
-        .headers()
-        .get("content-type")
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("")
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    let audio = mime.starts_with("audio/");
-    if (!audio && !mime.starts_with("video/")) || mime.contains("mpegurl") {
-        return Err(ExtractError::Api(
-            "This link does not point to a video or audio file.".into(),
-        ));
-    }
-    let title = url
-        .path_segments()
-        .and_then(|mut segments| segments.next_back())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Media");
-    Ok(VideoInfo {
-        id: "direct".into(),
-        title: title
-            .rsplit_once('.')
-            .map_or(title, |(stem, _)| stem)
-            .replace("%20", " "),
-        author: url.host_str().unwrap_or_default().into(),
-        duration_seconds: None,
-        thumbnail: String::new(),
-        formats: vec![Format {
-            itag: 0,
-            mime_type: mime,
-            quality_label: Some("Original".into()),
-            width: None,
-            height: None,
-            fps: None,
-            bitrate: None,
-            content_length: res.content_length(),
-            has_video: !audio,
-            has_audio: audio,
-            url: Some(url.to_string()),
-        }],
-    })
 }
 
 #[cfg(test)]
@@ -146,13 +52,12 @@ mod tests {
                 {"itag":22,"height":720},{"itag":18,"url":"https://example.org/dup"}],
             "adaptiveFormats":[{"itag":140,"mimeType":"audio/mp4","url":"https://example.org/2","contentLength":"123"},
                 {"itag":137,"mimeType":"video/mp4","height":1080,"url":"https://example.org/3"}]}});
-        let mut info = formats::parse_video_info("abcdefghijk", &data).unwrap();
-        sort_formats(&mut info.formats);
+        let info = formats::parse_video_info("abcdefghijk", &data).unwrap();
         assert_eq!(
             info.formats.iter().map(|f| f.itag).collect::<Vec<_>>(),
-            vec![18, 137, 140]
+            vec![18, 140, 137]
         );
-        assert_eq!(info.formats[2].content_length, Some(123));
+        assert_eq!(info.formats[1].content_length, Some(123));
         data["playabilityStatus"]["status"] = json!("ERROR");
         assert!(formats::parse_video_info("abcdefghijk", &data).is_err());
     }
@@ -160,32 +65,42 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires internet"]
     async fn public_metadata() {
-        let info = extract("https://www.youtube.com/watch?v=jNQXAC9IVRw")
-            .await
-            .unwrap();
+        let http = client::transfer_client().unwrap();
+        let info = streams(&http, "jNQXAC9IVRw").await.unwrap();
         assert!(!info.title.is_empty());
         println!("{} ({} formats)", info.title, info.formats.len());
+        for kind in ["audio/mp4", "video/mp4"] {
+            let track = info
+                .formats
+                .iter()
+                .find(|f| f.mime_type.starts_with(kind))
+                .expect("missing MP4 track");
+            let mut bytes = Vec::new();
+            let count = crate::transfer::copy_track(&http, track, &mut bytes, |_| {})
+                .await
+                .unwrap();
+            assert_eq!(&bytes[4..8], b"ftyp");
+            assert_eq!(track.content_length, Some(count));
+            println!("{kind} received {count} bytes");
+        }
     }
 }
 
 #[tokio::test]
 #[ignore = "requires internet"]
 async fn public_media() {
-    let info = extract("https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4")
-        .await
+    let url = media_url("https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4")
         .unwrap();
-    assert_eq!(info.formats[0].mime_type, "video/mp4");
-    let res = client::default_http_client()
+    let res = client::transfer_client()
         .unwrap()
-        .get(info.formats[0].url.as_ref().unwrap())
+        .get(url)
         .send()
         .await
         .unwrap()
         .error_for_status()
-        .unwrap()
-        .bytes()
-        .await
         .unwrap();
-    assert_eq!(&res[4..8], b"ftyp");
-    assert_eq!(info.formats[0].content_length, Some(res.len() as u64));
+    let len = res.content_length();
+    let bytes = res.bytes().await.unwrap();
+    assert_eq!(&bytes[4..8], b"ftyp");
+    assert_eq!(len, Some(bytes.len() as u64));
 }
