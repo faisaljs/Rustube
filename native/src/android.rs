@@ -130,41 +130,6 @@ impl Android {
         })
     }
 
-    pub fn send_to_original(&self, id: &str) -> Result<()> {
-        self.call(|e, a| {
-            let action = e.new_string("android.intent.action.SEND")?;
-            let intent = e.new_object(
-                "android/content/Intent",
-                "(Ljava/lang/String;)V",
-                &[(&action).into()],
-            )?;
-            for (method, value) in [("setPackage", "com.ytdl.app"), ("setType", "text/plain")] {
-                let value = e.new_string(value)?;
-                e.call_method(
-                    &intent,
-                    method,
-                    "(Ljava/lang/String;)Landroid/content/Intent;",
-                    &[(&value).into()],
-                )?;
-            }
-            let key = e.new_string("android.intent.extra.TEXT")?;
-            let url = e.new_string(format!("https://youtu.be/{id}"))?;
-            e.call_method(
-                &intent,
-                "putExtra",
-                "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-                &[(&key).into(), (&url).into()],
-            )?;
-            e.call_method(
-                a,
-                "startActivity",
-                "(Landroid/content/Intent;)V",
-                &[(&intent).into()],
-            )?;
-            Ok(())
-        })
-    }
-
     pub fn open(&self, uri: &str, mime: &str) -> Result<()> {
         self.call(|e, a| {
             let action = e.new_string("android.intent.action.VIEW")?;

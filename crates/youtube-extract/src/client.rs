@@ -8,22 +8,8 @@ const INNERTUBE_BASE: &str = "https://www.youtube.com/youtubei/v1/player";
 pub const PLAYER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const PLAYER_VERSION: &str = "1.02";
 
-pub fn default_http_client() -> Result<reqwest::Client> {
-    http_builder()?
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(Into::into)
-}
-
 /// Transfers may take minutes, so enforce an idle timeout instead of a total deadline.
 pub fn transfer_client() -> Result<reqwest::Client> {
-    http_builder()?
-        .read_timeout(Duration::from_secs(30))
-        .build()
-        .map_err(Into::into)
-}
-
-fn http_builder() -> Result<reqwest::ClientBuilder> {
     // Use the bundled trust store on Android without relying on JVM initialization.
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
@@ -36,7 +22,9 @@ fn http_builder() -> Result<reqwest::ClientBuilder> {
     Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .https_only(true)
-        .connect_timeout(Duration::from_secs(6)))
+        .connect_timeout(Duration::from_secs(6))
+        .read_timeout(Duration::from_secs(30))
+        .build()?)
 }
 
 fn visitor_from_page(page: &[u8]) -> Option<String> {

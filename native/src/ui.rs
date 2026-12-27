@@ -49,7 +49,7 @@ impl Rustube {
                     .corner_radius(9)
                     .inner_margin(Margin::symmetric(10, 5))
                     .show(ui, |ui| {
-                        ui.label(text("Preview", 13., MINT));
+                        ui.label(text("Alpha", 13., MINT));
                     });
             });
         });
@@ -155,19 +155,6 @@ impl Rustube {
             }
             if !self.notice.is_empty() {
                 ui.label(text(&self.notice, 14., Color32::from_rgb(255, 178, 145)));
-                if let Some(id) = yt {
-                    if pill(
-                        ui,
-                        "Open in Rustube 0.3",
-                        ui.available_width(),
-                        44.,
-                        ACTIVE,
-                        MINT,
-                    ) && self.android.send_to_original(&id).is_err()
-                    {
-                        self.notice = "Rustube 0.3 is unavailable on this device.".into();
-                    }
-                }
             }
         });
     }
