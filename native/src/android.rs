@@ -130,6 +130,36 @@ impl Android {
         })
     }
 
+    #[cfg(feature = "github-updates")]
+    pub fn open_release(&self, version: &semver::Version) -> Result<()> {
+        self.call(|e, a| {
+            let action = e.new_string("android.intent.action.VIEW")?;
+            let address = e.new_string(format!(
+                "https://github.com/faisaljs/Rustube/releases/tag/v{version}"
+            ))?;
+            let uri = e
+                .call_static_method(
+                    "android/net/Uri",
+                    "parse",
+                    "(Ljava/lang/String;)Landroid/net/Uri;",
+                    &[(&address).into()],
+                )?
+                .l()?;
+            let intent = e.new_object(
+                "android/content/Intent",
+                "(Ljava/lang/String;Landroid/net/Uri;)V",
+                &[(&action).into(), (&uri).into()],
+            )?;
+            e.call_method(
+                a,
+                "startActivity",
+                "(Landroid/content/Intent;)V",
+                &[(&intent).into()],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn open(&self, uri: &str, mime: &str) -> Result<()> {
         self.call(|e, a| {
             let action = e.new_string("android.intent.action.VIEW")?;

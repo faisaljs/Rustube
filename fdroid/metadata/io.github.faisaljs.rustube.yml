@@ -1,0 +1,36 @@
+AntiFeatures:
+  NonFreeNet:
+    en-US: Depends on YouTube for videos.
+Categories:
+  - Internet
+  - Multimedia
+License: MIT
+AuthorName: Shah Faisal
+SourceCode: https://github.com/faisaljs/Rustube
+IssueTracker: https://github.com/faisaljs/Rustube/issues
+Changelog: https://github.com/faisaljs/Rustube/releases
+
+AutoName: Rustube
+
+RepoType: git
+Repo: https://github.com/faisaljs/Rustube.git
+
+Builds:
+  - versionName: 1.0.0
+    versionCode: 8
+    commit: v1.0.0
+    subdir: native
+    sudo:
+      - apt-get update
+      - apt-get install -y rustup build-essential cmake curl pkg-config xz-utils zip
+    output: target/fdroid/Rustube-universal.apk
+    build:
+      - rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - export RUSTUP_TOOLCHAIN=1.100.1 ANDROID_HOME=$$SDK$$ NDK_HOME=$$NDK$$
+      - bash build.sh all fdroid
+    ndk: 29.0.14206865
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+CurrentVersion: 1.0.0
+CurrentVersionCode: 8

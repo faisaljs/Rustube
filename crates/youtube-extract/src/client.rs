@@ -114,63 +114,93 @@ pub async fn player_request(http: &reqwest::Client, video_id: &str) -> Result<Va
 }
 
 pub fn extract_video_id(input: &str) -> Result<String> {
-    let trimmed = input.trim();
-    if is_valid_id(trimmed) {
-        return Ok(trimmed.to_string());
+    let input = input.trim();
+    if is_valid_id(input) {
+        return Ok(input.to_owned());
     }
-
-    let no_scheme = trimmed
-        .trim_start_matches("https://")
-        .trim_start_matches("http://");
-
-    let (host, rest) = match no_scheme.split_once('/') {
-        Some((h, r)) => (h, r),
-        None => (no_scheme, ""),
+    let invalid = || ExtractError::InvalidUrl("Use a YouTube video or Shorts link.".into());
+    if input.len() > 8192 || input.contains(char::is_whitespace) {
+        return Err(invalid());
+    }
+    let url = if input.contains("://") {
+        reqwest::Url::parse(input)
+    } else {
+        reqwest::Url::parse(&format!("https://{input}"))
+    }
+    .map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return Err(invalid());
+    }
+    let host = url.host_str().ok_or_else(invalid)?;
+    let path = url.path().trim_end_matches('/');
+    let id = match host {
+        "youtu.be" | "www.youtu.be" => path.strip_prefix('/'),
+        "youtube.com"
+        | "www.youtube.com"
+        | "m.youtube.com"
+        | "music.youtube.com"
+        | "youtube-nocookie.com"
+        | "www.youtube-nocookie.com" => {
+            if path == "/watch" {
+                return url
+                    .query_pairs()
+                    .find(|(key, value)| key == "v" && is_valid_id(value))
+                    .map(|(_, id)| id.into_owned())
+                    .ok_or_else(invalid);
+            }
+            ["/shorts/", "/embed/", "/live/", "/v/"]
+                .into_iter()
+                .find_map(|prefix| path.strip_prefix(prefix))
+        }
+        _ => None,
     };
+    id.filter(|id| is_valid_id(id))
+        .map(str::to_owned)
+        .ok_or_else(invalid)
+}
 
-    let host_only = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+pub fn canonical_link(input: &str) -> Result<String> {
+    extract_video_id(input).map(|id| format!("https://youtu.be/{id}"))
+}
 
-    if matches!(host_only.as_str(), "youtu.be" | "www.youtu.be") {
-        let id = rest
-            .split(|c| c == '?' || c == '/' || c == '#')
-            .next()
-            .unwrap_or("");
-        if is_valid_id(id) {
-            return Ok(id.to_string());
+#[derive(Default)]
+pub struct VideoLinks {
+    pub links: Vec<String>,
+    pub skipped: bool,
+}
+
+impl VideoLinks {
+    /// Ignore surrounding share text. A bare ID is only meaningful on its own.
+    pub fn parse(text: &str) -> Self {
+        let mut result = Self::default();
+        let text = text.trim();
+        if is_valid_id(text) {
+            result.links.push(format!("https://youtu.be/{text}"));
+            return result;
         }
-    }
-
-    let is_youtube_host = host_only == "youtube.com"
-        || host_only.ends_with(".youtube.com")
-        || host_only == "youtube-nocookie.com"
-        || host_only.ends_with(".youtube-nocookie.com");
-
-    if is_youtube_host {
-        if let Some((_, q)) = rest.split_once('?') {
-            for pair in q.split('&') {
-                if let Some(v) = pair.strip_prefix("v=") {
-                    let id = v.split('#').next().unwrap_or(v);
-                    if is_valid_id(id) {
-                        return Ok(id.to_string());
-                    }
+        for token in text.split_whitespace() {
+            let raw = token.trim_matches([
+                '(', ')', '[', ']', '<', '>', '"', '\'', ',', ';', '.', '!', '。',
+            ]);
+            if !raw.contains('/') {
+                continue;
+            }
+            match canonical_link(raw) {
+                Ok(link) if result.links.contains(&link) => (),
+                Ok(link) if result.links.len() < 50 => result.links.push(link),
+                Ok(_) => {
+                    result.skipped = true;
+                    break;
                 }
+                Err(_) => result.skipped = true,
             }
         }
-
-        for prefix in ["shorts/", "embed/", "live/", "v/"] {
-            if let Some(after) = rest.strip_prefix(prefix) {
-                let id = after
-                    .split(|c| c == '?' || c == '/' || c == '#')
-                    .next()
-                    .unwrap_or("");
-                if is_valid_id(id) {
-                    return Ok(id.to_string());
-                }
-            }
-        }
+        result
     }
-
-    Err(ExtractError::InvalidUrl(input.to_string()))
 }
 
 fn is_valid_id(s: &str) -> bool {

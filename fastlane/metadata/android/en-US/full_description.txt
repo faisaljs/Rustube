@@ -1,0 +1,9 @@
+Share a YouTube video or Short to Rustube, or paste up to 50 links at once. Choose the best available video quality, limit the resolution to 720p, or save just the audio as an MP3.
+
+Keep Rustube open while it works through your queue. You can hold waiting downloads, cancel individual items and restart interrupted downloads from the beginning.
+
+Files go to Downloads/Rustube. Browse recent downloads by type, sort by name or size, and open or share a file using your favorite Android apps.
+
+Rustube uses public YouTube streams. It cannot download private videos, ongoing live broadcasts or content that requires sign-in. Only download material you have permission to save.
+
+Rustube is an independent project and is not affiliated with YouTube or Google.

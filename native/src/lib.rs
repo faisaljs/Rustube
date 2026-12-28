@@ -3,6 +3,8 @@
 mod android;
 mod engine;
 mod ui;
+#[cfg(feature = "github-updates")]
+mod updates;
 use android::Android;
 use engine::{Job, Mode, Saved, Update};
 use std::{
@@ -15,6 +17,7 @@ use std::{
     time::Duration,
 };
 use winit::platform::android::activity::AndroidApp;
+use youtube_extract::client::{VideoLinks, canonical_link};
 
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
@@ -42,64 +45,9 @@ fn android_main(app: AndroidApp) {
     }
 }
 
-fn links_in(text: &str) -> Vec<String> {
-    let mut links = Vec::new();
-    for token in text.split_whitespace() {
-        let Some(offset) = token.find("https://").or_else(|| token.find("http://")) else {
-            continue;
-        };
-        let raw =
-            token[offset..].trim_end_matches(['.', ',', ';', ')', ']', '>', '"', '\'', '!', '。']);
-        if raw.len() > 8192 {
-            continue;
-        }
-        let Ok(mut url) = reqwest::Url::parse(raw) else {
-            continue;
-        };
-        if url.scheme() == "http" {
-            let _ = url.set_scheme("https");
-        }
-        if social_extract::validate(&url).is_err() {
-            continue;
-        }
-        let link = url.to_string();
-        if !links.contains(&link) {
-            links.push(link)
-        }
-        if links.len() >= 50 {
-            break;
-        }
-    }
-    if links.is_empty()
-        && let Ok(id) = youtube_extract::client::extract_video_id(text.trim())
-    {
-        links.push(format!("https://youtu.be/{id}"));
-    }
-    links
-}
-fn source(link: &str) -> String {
-    let Ok(url) = reqwest::Url::parse(link) else {
-        return "YouTube".into();
-    };
-    match social_extract::platform(&url) {
-        "Web" => {
-            let host = url.host_str().unwrap_or("Web").trim_start_matches("www.");
-            if host.len() > 22 {
-                let suffix = host
-                    .rmatch_indices('.')
-                    .nth(1)
-                    .map(|(i, _)| &host[i + 1..])
-                    .unwrap_or(host);
-                if suffix != host {
-                    return format!("…{suffix}");
-                }
-            }
-            host.to_owned()
-        }
-        name => name.to_owned(),
-    }
-}
+const LINK_HELP: &str = "Rustube accepts YouTube videos and Shorts only. Paste a video link.";
 struct Running {
+    title: String,
     link: String,
     mode: Mode,
     cancel: Arc<AtomicBool>,
@@ -111,6 +59,7 @@ struct Rustube {
     view: ui::View,
     android: Android,
     input: String,
+    videos: VideoLinks,
     mode: Mode,
     notice: String,
     queue: VecDeque<(String, Mode)>,
@@ -125,44 +74,66 @@ impl Rustube {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let queue: VecDeque<(String, Mode)> = std::fs::read(android.root.join("queue.json"))
+        let pending: VecDeque<(String, Mode)> = std::fs::read(android.root.join("queue.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let input = links_in(&android.shared().unwrap_or_default()).join(" ");
-        Self {
+        // Earlier versions saved arbitrary URLs. Revalidate before a restored job can start.
+        let mut queue = VecDeque::new();
+        for (url, mode) in &pending {
+            if let Ok(link) = canonical_link(url) {
+                let entry = (link, *mode);
+                if !queue.contains(&entry) {
+                    queue.push_back(entry);
+                }
+            }
+        }
+        let shared = android.shared().unwrap_or_default();
+        let mut app = Self {
             view: ui::View::default(),
             android,
-            input,
+            input: String::new(),
+            videos: VideoLinks::default(),
             mode: Mode::Best,
             notice: String::new(),
             paused: !queue.is_empty(),
+            queue_changed: queue != pending,
             queue,
-            queue_changed: false,
             current: None,
             history,
+        };
+        if !shared.is_empty() {
+            app.import_links(&shared);
+        } else if pending.len() > app.queue.len() {
+            app.notice = "Skipped unsupported or duplicate links in the saved queue.".into();
         }
+        app
+    }
+    fn import_links(&mut self, text: &str) {
+        self.videos = VideoLinks::parse(text);
+        self.input = self.videos.links.join(" ");
+        self.notice = if self.input.is_empty() {
+            LINK_HELP.into()
+        } else {
+            String::new()
+        };
     }
     fn enqueue(&mut self) {
-        let links = links_in(&self.input);
-        if links.is_empty() {
-            self.notice = "Paste a public post or media link first.".into();
+        if self.videos.links.is_empty() {
+            self.notice = LINK_HELP.into();
             return;
         }
         let mut added = false;
-        for link in links {
-            if self
-                .queue
-                .iter()
-                .any(|(s, m)| s == &link && *m == self.mode)
+        for link in &self.videos.links {
+            if self.queue.iter().any(|(s, m)| s == link && *m == self.mode)
                 || self
                     .current
                     .as_ref()
-                    .is_some_and(|j| j.link == link && j.mode == self.mode)
+                    .is_some_and(|j| &j.link == link && j.mode == self.mode)
             {
                 continue;
             }
-            self.queue.push_back((link, self.mode));
+            self.queue.push_back((link.clone(), self.mode));
             added = true;
         }
         if !added {
@@ -172,6 +143,7 @@ impl Rustube {
         self.notice.clear();
         self.queue_changed = true;
         self.input.clear();
+        self.videos = VideoLinks::default();
         self.start();
     }
     fn persist_history(android: &Android, history: &[Saved]) {
@@ -220,6 +192,7 @@ impl Rustube {
             events: tx,
         };
         self.current = Some(Running {
+            title: link.trim_start_matches("https://").to_owned(),
             link,
             mode,
             events,
@@ -247,6 +220,7 @@ impl Rustube {
         };
         loop {
             match job.events.try_recv() {
+                Ok(Update::Title(title)) => job.title = title,
                 Ok(Update::Stage(text, f)) => {
                     job.stage = text;
                     job.fraction = f;
@@ -266,6 +240,7 @@ impl Rustube {
                     };
                     if self.input.is_empty() {
                         self.input = job.link.clone();
+                        self.videos = VideoLinks::parse(&self.input);
                         self.mode = job.mode;
                     }
                     break;

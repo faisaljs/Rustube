@@ -1,6 +1,10 @@
 target/
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.pem
+*.key
 *.idsig
 *.apk
 *.apk.sha256

@@ -17,6 +17,16 @@ pub struct Format {
     pub url: Option<String>,
 }
 
+impl Format {
+    /// A portrait Short at 720 × 1280 belongs in the same tier as 1280 × 720.
+    pub fn resolution(&self) -> Option<u32> {
+        match (self.width, self.height) {
+            (Some(w), Some(h)) => Some(w.min(h)),
+            (_, h) => h,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoInfo {
     pub id: String,

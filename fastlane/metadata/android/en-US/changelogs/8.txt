@@ -1,0 +1,1 @@
+First stable Rustube release. Save YouTube videos and Shorts, queue up to 50 links and export audio as MP3. Includes a smaller FFmpeg build and a new permanent app ID. F-Droid handles updates for this edition.

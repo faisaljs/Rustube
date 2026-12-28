@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["github-updates"]
+github-updates = ["dep:semver"]
+
 [lib]
 crate-type = ["cdylib"]
 test = false
@@ -12,12 +16,11 @@ doctest = false
 
 [target.'cfg(target_os = "android")'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
-social-extract = { path = "../crates/social-extract" }
 anyhow = "1"
-zip.workspace = true
 youtube-extract = { path = "../crates/youtube-extract" }
 tokio.workspace = true
 reqwest.workspace = true
+semver = { version = "1", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 eframe = { version = "0.38.1", default-features = false, features = ["android-native-activity", "default_fonts", "glow"] }

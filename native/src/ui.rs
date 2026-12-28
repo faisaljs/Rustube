@@ -7,27 +7,12 @@ use design::*;
 use files::{FileList, Filter};
 use std::time::Instant;
 
-fn queue_detail(link: &str) -> String {
-    if let Ok(id) = youtube_extract::client::extract_video_id(link) {
-        return format!("youtu.be/{id}");
-    }
-    let Ok(url) = reqwest::Url::parse(link) else {
-        return source(link);
-    };
-    let path = url.path().trim_matches('/');
-    if path.is_empty() {
-        url.host_str().unwrap_or("Web").to_owned()
-    } else if path.len() > 28 {
-        path.rsplit('/').next().unwrap_or(path).to_owned()
-    } else {
-        path.to_owned()
-    }
-}
-
 #[derive(Default)]
 pub(super) struct View {
     art: Option<TextureHandle>,
     help: bool,
+    #[cfg(feature = "github-updates")]
+    updates: updates::Check,
     confirm_clear: bool,
     files: FileList,
     success: Option<Instant>,
@@ -137,10 +122,56 @@ impl Rustube {
             p.text(
                 pos2(r.left() + 1., y + 34.),
                 Align2::LEFT_CENTER,
-                "Media downloader",
+                "YouTube downloader",
                 medium(14.),
                 Color32::from_rgb(190, 211, 223),
             );
+        }
+    }
+    fn about(&mut self, ui: &mut Ui) {
+        ui.add_space(12.);
+        label(
+            ui,
+            concat!("Rustube ", env!("CARGO_PKG_VERSION"), " · MIT"),
+            14.,
+            WHITE,
+        );
+        label(ui, "Uses FFmpeg and LAME under the LGPL.", 13., MUTED);
+        ui.add_space(8.);
+        #[cfg(not(feature = "github-updates"))]
+        label(ui, "Use F-Droid to check for updates.", 14., MINT);
+        #[cfg(feature = "github-updates")]
+        {
+            use updates::Check;
+            let check = &mut self.view.updates;
+            check.poll();
+            match check {
+                Check::Pending(_) => label(ui, "Checking GitHub…", 14., MUTED),
+                Check::Ready(version) => {
+                    let r = row(ui, 48.);
+                    if button(
+                        ui,
+                        r,
+                        &format!("View {version} on GitHub"),
+                        None,
+                        SELECTED,
+                        MINT,
+                    ) && self.android.open_release(version).is_err()
+                    {
+                        *check = Check::Message("Couldn’t open the release. Check your browser.");
+                    }
+                }
+                Check::Idle | Check::Message(_) => {
+                    if let Check::Message(status) = check {
+                        label(ui, *status, 14., WHITE);
+                        ui.add_space(8.);
+                    }
+                    let r = row(ui, 48.);
+                    if button(ui, r, "Check GitHub for updates", None, SELECTED, MINT) {
+                        check.start(ui.ctx().clone());
+                    }
+                }
+            }
         }
     }
     fn form(&mut self, ui: &mut Ui) {
@@ -149,11 +180,10 @@ impl Rustube {
     fn form_contents(&mut self, ui: &mut Ui) {
         ui.set_min_width(ui.available_width());
         let title = row(ui, 32.);
-        let links = links_in(&self.input);
-        let heading = match links.as_slice() {
-            [] => "New download".into(),
-            [one] => source(one),
-            _ => format!("{} links", links.len()),
+        let heading = match self.videos.links.len() {
+            0 => "New download".into(),
+            1 => "YouTube video".into(),
+            count => format!("{count} videos"),
         };
         text(
             ui.painter(),
@@ -165,7 +195,7 @@ impl Rustube {
         if symbol(
             ui,
             Rect::from_center_size(title.right_center() - vec2(10., 0.), vec2(48., 48.)),
-            "How to download",
+            "Help and updates",
             if self.view.help {
                 Icon::Close
             } else {
@@ -179,7 +209,7 @@ impl Rustube {
             ui.add_space(10.);
             label(
                 ui,
-                "Paste up to 50 public links, or share a post to Rustube. Original saves photos, audio and video. Choose MP3 to extract audio.",
+                "Share a video or Short from YouTube, or paste up to 50 links. Best saves the highest available resolution. Choose 720p to limit quality or MP3 for audio.",
                 14.,
                 WHITE,
             );
@@ -190,13 +220,14 @@ impl Rustube {
                 14.,
                 MUTED,
             );
+            self.about(ui);
         }
         ui.add_space(12.);
         let field = row(ui, 54.);
         let empty = self.input.is_empty();
         let action = if empty { 84. } else { 48. };
         let edit = part(field, 38., field.width() - action - 44.);
-        let id = ui.scope_id().with("post");
+        let id = ui.scope_id().with("video");
         let focused = ui.memory(|m| m.has_focus(id));
         let p = ui.painter();
         p.rect_filled(field, 14, FIELD);
@@ -217,15 +248,7 @@ impl Rustube {
             edit,
             TextEdit::singleline(&mut self.input)
                 .id(id)
-                .hint_text(
-                    RichText::new(if edit.width() > 142. {
-                        "Post or media link"
-                    } else {
-                        "Media link"
-                    })
-                    .font(body(15.))
-                    .color(MUTED),
-                )
+                .hint_text(RichText::new("YouTube link").font(body(15.)).color(MUTED))
                 .frame(egui::Frame::NONE)
                 .font(body(15.))
                 .text_color(WHITE)
@@ -233,6 +256,7 @@ impl Rustube {
                 .char_limit(65536),
         );
         if response.changed() {
+            self.videos = VideoLinks::parse(&self.input);
             self.notice.clear();
         }
         let end = part(field, field.width() - action, action);
@@ -258,34 +282,30 @@ impl Rustube {
                 MINT,
             );
             if paste.clicked() {
-                self.input = links_in(&self.android.paste().unwrap_or_default()).join(" ");
-                self.notice = if self.input.is_empty() {
-                    "Copy a public link first, then tap Paste.".into()
-                } else {
-                    String::new()
-                };
+                self.import_links(&self.android.paste().unwrap_or_default());
             }
         } else if symbol(ui, end, "Clear links", Icon::Close, MUTED) {
             self.input.clear();
+            self.videos = VideoLinks::default();
             self.notice.clear();
         }
         ui.add_space(12.);
-        let yt = links.len() == 1 && youtube_extract::client::extract_video_id(&links[0]).is_ok();
-        if !yt && self.mode == Mode::Hd {
-            self.mode = Mode::Best;
+        if self.videos.skipped && !self.videos.links.is_empty() {
+            label(
+                ui,
+                "Skipped unsupported links or videos beyond the first 50.",
+                14.,
+                MUTED,
+            );
+            ui.add_space(12.);
         }
         let modes = row(ui, 50.);
-        let options = if yt {
-            &[Mode::Best, Mode::Hd, Mode::Audio][..]
-        } else {
-            &[Mode::Best, Mode::Audio][..]
-        };
+        let options = [Mode::Best, Mode::Hd, Mode::Audio];
         let w = (modes.width() - 8. * (options.len() - 1) as f32) / options.len() as f32;
         for (i, &mode) in options.iter().enumerate() {
             let r = part(modes, i as f32 * (w + 8.), w);
             let (name, glyph) = match mode {
-                Mode::Best if yt => ("Best", Icon::Film),
-                Mode::Best => ("Original", Icon::Original),
+                Mode::Best => ("Best", Icon::Film),
                 Mode::Hd => ("720p", Icon::Film),
                 Mode::Audio => ("MP3", Icon::Music),
             };
@@ -338,8 +358,8 @@ impl Rustube {
         let cta = row(ui, 54.);
         let name = if self.current.is_some() || self.paused {
             "Add to queue".into()
-        } else if links.len() > 1 {
-            format!("Download {} links", links.len())
+        } else if self.videos.links.len() > 1 {
+            format!("Download {} videos", self.videos.links.len())
         } else {
             "Download".into()
         };
@@ -350,7 +370,7 @@ impl Rustube {
         if !self.notice.is_empty() {
             ui.add_space(12.);
             let r = row(ui, 48.);
-            let retry = !links.is_empty() && self.current.is_none();
+            let retry = !self.videos.links.is_empty() && self.current.is_none() && !self.paused;
             let note = part(r, 0., r.width() - if retry { 76. } else { 44. });
             let message = ui
                 .painter()
@@ -395,8 +415,8 @@ impl Rustube {
                 let p = ui.painter();
                 text(
                     p,
-                    part(r, 0., r.width() - 80.),
-                    &source(&job.link),
+                    part(r, 0., r.width() - 94.),
+                    &job.title,
                     bold(17.),
                     WHITE,
                 );
@@ -496,28 +516,17 @@ impl Rustube {
             for (i, (link, mode)) in self.queue.iter().enumerate() {
                 let r = row(ui, 58.);
                 let width = r.width() - 48.;
-                let title = format!(
-                    "{}  ·  {}",
-                    if *mode == Mode::Best
-                        && youtube_extract::client::extract_video_id(link).is_err()
-                    {
-                        "Original"
-                    } else {
-                        mode.label()
-                    },
-                    source(link)
-                );
                 text(
                     ui.painter(),
                     part(r, 0., width).translate(vec2(0., -10.)),
-                    &title,
+                    mode.label(),
                     medium(14.),
                     WHITE,
                 );
                 text(
                     ui.painter(),
                     part(r, 0., width).translate(vec2(0., 10.)),
-                    &queue_detail(link),
+                    link.trim_start_matches("https://"),
                     body(13.),
                     MUTED,
                 );

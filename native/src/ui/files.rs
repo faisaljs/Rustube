@@ -10,6 +10,7 @@ pub(super) enum Filter {
     All,
     Video,
     Audio,
+    // Earlier builds could save photos. Keep them visible under All.
     Photo,
 }
 impl Filter {
@@ -198,9 +199,8 @@ impl FileList {
             (Filter::All, "All"),
             (Filter::Video, "Videos"),
             (Filter::Audio, "Audio"),
-            (Filter::Photo, "Photos"),
         ];
-        let w = tabs.width() / 4.;
+        let w = tabs.width() / options.len() as f32;
         for (i, (filter, name)) in options.into_iter().enumerate() {
             let r = part(tabs, i as f32 * w, w);
             let active = filter == self.filter;

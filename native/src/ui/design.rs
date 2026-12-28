@@ -122,7 +122,6 @@ pub enum Icon {
     Film,
     Image,
     Music,
-    Original,
     Check,
     Dots,
     Sort,
@@ -231,12 +230,6 @@ pub fn icon(p: &Painter, c: Pos2, s: f32, glyph: Icon, fg: Color32) {
             line(&[(8., 9.5), (20., 7.)]);
             circle(5.5, 18., 2.5);
             circle(17.5, 15.5, 2.5);
-        }
-        Icon::Original => {
-            line(&[(2., 8.), (12., 3.), (22., 8.), (12., 13.), (2., 8.)]);
-            for y in [12., 16.] {
-                line(&[(2., y), (12., y + 5.), (22., y)]);
-            }
         }
         Icon::Check => line(&[(4., 12.), (10., 18.), (20., 6.)]),
         Icon::Dots => {
