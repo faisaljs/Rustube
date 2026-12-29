@@ -6,9 +6,15 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     pub mode: Mode,
     pub auto_resume: bool,
+    pub notify_results: bool,
     pub skip_saved: bool,
     pub reduce_motion: bool,
+    pub launch_animation: bool,
     pub keep_history: bool,
+    pub grid: bool,
+    pub covers: bool,
+    pub show_recent: bool,
+    pub start_in_library: bool,
     #[cfg(feature = "github-updates")]
     pub auto_update: bool,
 }
@@ -18,9 +24,15 @@ impl Default for Settings {
         Self {
             mode: Mode::Best,
             auto_resume: false,
+            notify_results: true,
             skip_saved: false,
             reduce_motion: false,
+            launch_animation: true,
             keep_history: true,
+            grid: true,
+            covers: true,
+            show_recent: true,
+            start_in_library: false,
             #[cfg(feature = "github-updates")]
             auto_update: true,
         }

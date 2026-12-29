@@ -1,0 +1,6 @@
+Download in the background and add links mid-download.
+Manage the queue from notifications. Retry one failed download or all of them.
+Return to Rustube on repeat shares and preview the current selection in a YouTube Mix.
+New adaptive R icon, optional launch animation and redesigned navigation.
+Browse covers offline, switch between grid and list, star favorites and reuse saved links.
+Reorder the queue, control cover downloads, hide recent files on Home or start in Library.

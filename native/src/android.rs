@@ -1,5 +1,4 @@
-// All Android calls use framework classes, so the APK needs no Java or Kotlin bytecode.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use jni::{
     JNIEnv, JavaVM,
     objects::{GlobalRef, JObject, JString, JValue},
@@ -11,6 +10,12 @@ use std::{
     sync::Arc,
 };
 use winit::platform::android::activity::AndroidApp;
+
+pub enum Incoming {
+    Links(String),
+    Queue,
+    Library,
+}
 
 #[derive(Clone)]
 pub struct Android {
@@ -40,14 +45,18 @@ fn as_text(env: &mut JNIEnv, obj: JObject) -> Result<String> {
 
 impl Android {
     pub fn new(app: &AndroidApp) -> Result<Self> {
-        // NativeActivity owns both pointers. Hold our own global reference across workers.
-        let vm = Arc::new(unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? });
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
         let mut env = vm.attach_current_thread()?;
-        let activity =
-            env.new_global_ref(unsafe { JObject::from_raw(app.activity_as_ptr().cast()) })?;
+        let context = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        Self::from_context(&mut env, &context)
+    }
+
+    pub fn from_context(env: &mut JNIEnv, context: &JObject) -> Result<Self> {
+        let vm = Arc::new(env.get_java_vm()?);
+        let activity = env.new_global_ref(context)?;
         let info = env
             .call_method(
-                &activity,
+                context,
                 "getApplicationInfo",
                 "()Landroid/content/pm/ApplicationInfo;",
                 &[],
@@ -56,10 +65,15 @@ impl Android {
         let lib = env
             .get_field(info, "nativeLibraryDir", "Ljava/lang/String;")?
             .l()?;
-        let libs = PathBuf::from(string(&mut env, lib)?);
-        let root = app.internal_data_path().context("Missing app storage")?;
+        let libs = PathBuf::from(string(env, lib)?);
+        let files = env
+            .call_method(context, "getFilesDir", "()Ljava/io/File;", &[])?
+            .l()?;
+        let path = env
+            .call_method(files, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+            .l()?;
+        let root = PathBuf::from(string(env, path)?);
         std::fs::create_dir_all(&root)?;
-        drop(env);
         Ok(Self {
             vm,
             activity,
@@ -68,7 +82,7 @@ impl Android {
         })
     }
 
-    fn call<T>(&self, f: impl FnOnce(&mut JNIEnv, &JObject) -> Result<T>) -> Result<T> {
+    pub fn call<T>(&self, f: impl FnOnce(&mut JNIEnv, &JObject) -> Result<T>) -> Result<T> {
         let mut env = self.vm.attach_current_thread()?;
         let result = env.with_local_frame(48, |e| f(e, self.activity.as_obj()));
         if env.exception_check()? {
@@ -77,65 +91,21 @@ impl Android {
         result
     }
 
-    pub fn task(&self) -> Result<(i32, bool)> {
-        self.call(|e, a| {
-            Ok((
-                e.call_method(a, "getTaskId", "()I", &[])?.i()?,
-                e.call_method(a, "isTaskRoot", "()Z", &[])?.z()?,
-            ))
-        })
-    }
-
-    // A share can start on the sender's back stack. Raise our own launcher task
-    // before finishing the temporary activity so Back never discards the queue.
-    pub fn show_launcher(&self, separate_task: bool) -> Result<()> {
-        self.call(|e, a| {
-            let pm = e
-                .call_method(
-                    a,
-                    "getPackageManager",
-                    "()Landroid/content/pm/PackageManager;",
-                    &[],
-                )?
-                .l()?;
-            let package = e
-                .call_method(a, "getPackageName", "()Ljava/lang/String;", &[])?
-                .l()?;
-            let intent = e
-                .call_method(
-                    pm,
-                    "getLaunchIntentForPackage",
-                    "(Ljava/lang/String;)Landroid/content/Intent;",
-                    &[(&package).into()],
-                )?
-                .l()?;
-            ensure!(!intent.is_null(), "Missing Rustube launcher");
-            const NEW_TASK: i32 = 0x10000000;
-            const SINGLE_TOP: i32 = 0x20000000;
-            const MULTIPLE_TASK: i32 = 0x08000000;
-            let flags = NEW_TASK
-                | if separate_task {
-                    MULTIPLE_TASK
-                } else {
-                    SINGLE_TOP
-                };
-            e.call_method(
-                &intent,
-                "addFlags",
-                "(I)Landroid/content/Intent;",
-                &[JValue::Int(flags)],
-            )?;
-            e.call_method(
-                a,
-                "startActivity",
-                "(Landroid/content/Intent;)V",
-                &[(&intent).into()],
-            )?;
+    pub fn start_downloads(&self) -> Result<()> {
+        self.call(|e, activity| {
+            e.call_method(activity, "startDownloads", "()V", &[])?;
             Ok(())
         })
     }
 
-    pub fn shared(&self) -> Result<Option<String>> {
+    pub fn notification_settings(&self) -> Result<()> {
+        self.call(|e, activity| {
+            e.call_method(activity, "notificationSettings", "()V", &[])?;
+            Ok(())
+        })
+    }
+
+    pub fn shared(&self) -> Result<Option<Incoming>> {
         self.call(|e, a| {
             let intent = e
                 .call_method(a, "getIntent", "()Landroid/content/Intent;", &[])?
@@ -144,6 +114,12 @@ impl Android {
                 .call_method(&intent, "getAction", "()Ljava/lang/String;", &[])?
                 .l()?;
             let action = string(e, action)?;
+            if action == "io.github.faisaljs.rustube.QUEUE" {
+                return Ok(Some(Incoming::Queue));
+            }
+            if action == "io.github.faisaljs.rustube.LIBRARY" {
+                return Ok(Some(Incoming::Library));
+            }
             if !matches!(
                 action.as_str(),
                 "android.intent.action.SEND"
@@ -217,7 +193,9 @@ impl Android {
             }
             parts.retain(|p| !p.trim().is_empty());
             parts.dedup();
-            Ok(Some(parts.join(" ").chars().take(65536).collect()))
+            Ok(Some(Incoming::Links(
+                parts.join(" ").chars().take(65536).collect(),
+            )))
         })
     }
 
@@ -433,7 +411,9 @@ impl Android {
             let resolver = e.call_method(a,"getContentResolver","()Landroid/content/ContentResolver;",&[])?.l()?;
             let downloads = e.get_static_field("android/provider/MediaStore$Downloads","EXTERNAL_CONTENT_URI","Landroid/net/Uri;")?.l()?;
             let values = e.new_object("android/content/ContentValues","()V",&[])?;
-            for (key,value) in [("_display_name",name),("mime_type",mime),("relative_path","Download/Rustube"),("is_pending","1")] {
+            let package = e.call_method(a, "getPackageName", "()Ljava/lang/String;", &[])?.l()?;
+            let folder = if string(e, package)?.ends_with(".debug") { "Download/Rustube-debug" } else { "Download/Rustube" };
+            for (key,value) in [("_display_name",name),("mime_type",mime),("relative_path",folder),("is_pending","1")] {
                 let k = e.new_string(key)?;
                 let v = e.new_string(value)?;
                 e.call_method(&values,"put","(Ljava/lang/String;Ljava/lang/String;)V",&[(&k).into(),(&v).into()])?;
@@ -526,24 +506,177 @@ impl Android {
             Ok(())
         })
     }
-    // Only request a small MediaStore preview of a file the app has already saved.
-    pub fn thumbnail(&self, uri: &str) -> Result<eframe::egui::ColorImage> {
-        self.call(|e,a|{
-            let resolver=e.call_method(a,"getContentResolver","()Landroid/content/ContentResolver;",&[])?.l()?;
-            let raw=e.new_string(uri)?;
-            let url=e.call_static_method("android/net/Uri","parse","(Ljava/lang/String;)Landroid/net/Uri;",&[(&raw).into()])?.l()?;
-            let size=e.new_object("android/util/Size","(II)V",&[JValue::Int(180),JValue::Int(132)])?;
-            let bitmap=e.call_method(resolver,"loadThumbnail","(Landroid/net/Uri;Landroid/util/Size;Landroid/os/CancellationSignal;)Landroid/graphics/Bitmap;",&[(&url).into(),(&size).into(),(&JObject::null()).into()])?.l()?;
-            let w=e.call_method(&bitmap,"getWidth","()I",&[])?.i()?;
-            let h=e.call_method(&bitmap,"getHeight","()I",&[])?.i()?;
-            ensure!((1..=640).contains(&w)&&(1..=640).contains(&h),"Invalid preview dimensions");
-            let pixels=e.new_int_array(w*h)?;
-            e.call_method(&bitmap,"getPixels","([IIIIIII)V",&[(&pixels).into(),0.into(),w.into(),0.into(),0.into(),w.into(),h.into()])?;
-            let mut argb=vec![0i32;(w*h) as usize];
-            e.get_int_array_region(pixels,0,&mut argb)?;
-            e.call_method(&bitmap,"recycle","()V",&[])?;
-            let rgba=argb.into_iter().flat_map(|color|color.rotate_left(8).to_be_bytes()).collect::<Vec<u8>>();
-            Ok(eframe::egui::ColorImage::from_rgba_unmultiplied([w as usize,h as usize],&rgba))
+    // Use the actual launcher vector for the in-app wordmark and launch motion.
+    // Rasterize once, independently of screen density, then reuse the GPU texture.
+    pub fn logo(&self) -> Result<eframe::egui::ColorImage> {
+        self.call(|e, a| {
+            let resources = e
+                .call_method(a, "getResources", "()Landroid/content/res/Resources;", &[])?
+                .l()?;
+            let package = e
+                .call_method(a, "getPackageName", "()Ljava/lang/String;", &[])?
+                .l()?;
+            let name = e.new_string("mark")?;
+            let kind = e.new_string("drawable")?;
+            let id = e
+                .call_method(
+                    resources,
+                    "getIdentifier",
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                    &[(&name).into(), (&kind).into(), (&package).into()],
+                )?
+                .i()?;
+            ensure!(id != 0, "Missing app mark");
+            let drawable = e
+                .call_method(
+                    a,
+                    "getDrawable",
+                    "(I)Landroid/graphics/drawable/Drawable;",
+                    &[id.into()],
+                )?
+                .l()?;
+            let config = e
+                .get_static_field(
+                    "android/graphics/Bitmap$Config",
+                    "ARGB_8888",
+                    "Landroid/graphics/Bitmap$Config;",
+                )?
+                .l()?;
+            let size: i32 = 540;
+            let bitmap = e
+                .call_static_method(
+                    "android/graphics/Bitmap",
+                    "createBitmap",
+                    "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;",
+                    &[size.into(), size.into(), (&config).into()],
+                )?
+                .l()?;
+            let canvas = e.new_object(
+                "android/graphics/Canvas",
+                "(Landroid/graphics/Bitmap;)V",
+                &[(&bitmap).into()],
+            )?;
+            e.call_method(
+                &drawable,
+                "setBounds",
+                "(IIII)V",
+                &[0.into(), 0.into(), size.into(), size.into()],
+            )?;
+            e.call_method(
+                drawable,
+                "draw",
+                "(Landroid/graphics/Canvas;)V",
+                &[(&canvas).into()],
+            )?;
+            bitmap_pixels(e, &bitmap)
         })
     }
+
+    pub fn thumbnail(&self, uri: &str, video: bool) -> Result<eframe::egui::ColorImage> {
+        // MediaStore Downloads does not always expose thumbnails. Decode a
+        // bounded frame directly from our content URI on the preview worker.
+        if video
+            && let Ok(image) = self.call(|e, a| {
+                let url = parse_uri(e, uri)?;
+                let retriever = e.new_object("android/media/MediaMetadataRetriever", "()V", &[])?;
+                let result = (|| -> Result<_> {
+                    e.call_method(
+                        &retriever,
+                        "setDataSource",
+                        "(Landroid/content/Context;Landroid/net/Uri;)V",
+                        &[a.into(), (&url).into()],
+                    )?;
+                    let bitmap = e
+                        .call_method(
+                            &retriever,
+                            "getScaledFrameAtTime",
+                            "(JIII)Landroid/graphics/Bitmap;",
+                            &[JValue::Long(1_000_000), 2.into(), 320.into(), 240.into()],
+                        )?
+                        .l()?;
+                    bitmap_pixels(e, &bitmap)
+                })();
+                // Release the decoder even when the media provider threw.
+                e.exception_clear()?;
+                e.call_method(&retriever, "release", "()V", &[])?;
+                result
+            })
+        {
+            return Ok(image);
+        }
+        self.call(|e,a| {
+            let resolver = e.call_method(a,"getContentResolver","()Landroid/content/ContentResolver;",&[])?.l()?;
+            let url = parse_uri(e, uri)?;
+            let size = e.new_object("android/util/Size","(II)V",&[320.into(),180.into()])?;
+            let bitmap = e.call_method(resolver,"loadThumbnail",
+                "(Landroid/net/Uri;Landroid/util/Size;Landroid/os/CancellationSignal;)Landroid/graphics/Bitmap;",
+                &[(&url).into(),(&size).into(),(&JObject::null()).into()])?.l()?;
+            bitmap_pixels(e, &bitmap)
+        })
+    }
+}
+
+fn parse_uri<'a>(e: &mut JNIEnv<'a>, uri: &str) -> Result<JObject<'a>> {
+    let raw = e.new_string(uri)?;
+    Ok(e.call_static_method(
+        "android/net/Uri",
+        "parse",
+        "(Ljava/lang/String;)Landroid/net/Uri;",
+        &[(&raw).into()],
+    )?
+    .l()?)
+}
+
+fn bitmap_pixels(e: &mut JNIEnv, bitmap: &JObject) -> Result<eframe::egui::ColorImage> {
+    ensure!(!bitmap.is_null(), "No preview available");
+    let w = e.call_method(bitmap, "getWidth", "()I", &[])?.i()?;
+    let h = e.call_method(bitmap, "getHeight", "()I", &[])?.i()?;
+    ensure!(
+        (1..=640).contains(&w) && (1..=640).contains(&h),
+        "Invalid preview dimensions"
+    );
+    // getPixels cannot access a hardware bitmap directly.
+    let config = e
+        .get_static_field(
+            "android/graphics/Bitmap$Config",
+            "ARGB_8888",
+            "Landroid/graphics/Bitmap$Config;",
+        )?
+        .l()?;
+    let cpu = e
+        .call_method(
+            bitmap,
+            "copy",
+            "(Landroid/graphics/Bitmap$Config;Z)Landroid/graphics/Bitmap;",
+            &[(&config).into(), JValue::Bool(0)],
+        )?
+        .l()?;
+    e.call_method(bitmap, "recycle", "()V", &[])?;
+    ensure!(!cpu.is_null(), "Could not copy preview");
+    let pixels = e.new_int_array(w * h)?;
+    e.call_method(
+        &cpu,
+        "getPixels",
+        "([IIIIIII)V",
+        &[
+            (&pixels).into(),
+            0.into(),
+            w.into(),
+            0.into(),
+            0.into(),
+            w.into(),
+            h.into(),
+        ],
+    )?;
+    let mut argb = vec![0i32; (w * h) as usize];
+    e.get_int_array_region(pixels, 0, &mut argb)?;
+    e.call_method(cpu, "recycle", "()V", &[])?;
+    let rgba = argb
+        .into_iter()
+        .flat_map(|color| color.rotate_left(8).to_be_bytes())
+        .collect::<Vec<_>>();
+    Ok(eframe::egui::ColorImage::from_rgba_unmultiplied(
+        [w as usize, h as usize],
+        &rgba,
+    ))
 }

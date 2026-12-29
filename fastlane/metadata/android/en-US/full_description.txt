@@ -1,10 +1,10 @@
-Share a YouTube video, Short or playlist to Rustube. Preview the playlist, choose individual videos or select up to 500 at once. You can also paste up to 50 video links.
+Share a YouTube video, Short or playlist to Rustube. Preview the playlist, choose individual videos or select up to 500 at once. For a YouTube Mix, preview the current public selection. You can also paste up to 50 video links.
 
 Save the best video quality available or set a limit of 1080p, 720p or 480p. Choose MP3 for converted audio or M4A to keep an available original audio track.
 
-Keep Rustube open while downloading. You can hold the queue, cancel individual items and restart interrupted files from the beginning. Set your default format, skip saved links or turn off history in Settings.
+Downloads continue in the background. Add links while another download runs, follow progress in notifications and retry failed items individually or together. In Queue, move a waiting link to the front, hold the queue, cancel individual items or restart interrupted files from the beginning. Set your default format, skip saved links or turn off history in Settings.
 
-Files go to Downloads/Rustube. Search recent downloads, filter by type, sort by name or size and open or share files with other apps.
+Files go to Downloads/Rustube. Browse offline covers in a grid or list. Search by name, filter by type, star favorites and open or share files. Choose whether to save cover images, show recent downloads on Home or start in Library.
 
 Rustube uses public YouTube streams. It cannot download private videos, ongoing live broadcasts or content that requires sign-in. Only download material you have permission to save.
 

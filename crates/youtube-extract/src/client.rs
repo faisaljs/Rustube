@@ -184,6 +184,8 @@ pub struct VideoLinks {
     pub links: Vec<String>,
     pub playlist: Option<String>,
     pub explicit_playlist: bool,
+    /// Video paired with the list parameter on shared watch links.
+    pub playlist_video: Option<String>,
     pub skipped: bool,
 }
 
@@ -222,6 +224,7 @@ impl VideoLinks {
                 if result.playlist.as_deref().is_some_and(|prev| prev != id) {
                     result.skipped = true;
                 } else {
+                    result.playlist_video = result.playlist_video.or_else(|| video.clone());
                     result.playlist = Some(id.into_owned());
                     result.explicit_playlist |= explicit;
                 }

@@ -1,3 +1,17 @@
+# Rustube 1.2.0
+
+- Add more links mid-download and continue the queue after leaving the app or switching off the screen.
+- Check progress and control downloads from notifications. Turn off completion summaries in Settings.
+- Keep failed items with their errors and retry individually or together. A failed item no longer blocks the following jobs.
+
+- Keep Rustube in front when a second YouTube share arrives from another task.
+- Preview the public selection in a YouTube Mix, with two-line titles and animated checkboxes.
+- Launch with a new adaptive R icon. Replay the intro in Settings or turn it off separately from other transitions.
+- Navigate between Home, Queue, Library and Settings using the bottom bar or a side rail on wider screens.
+- View offline covers in a grid or list, mark favorites and reuse saved links.
+- Fetch a cover for an old download or paste a YouTube link when the original link is missing.
+- Move waiting downloads to the front, hide recent files on Home or start in Library.
+
 # Rustube 1.1.0
 
 - Open shared videos and Shorts in the existing download screen.

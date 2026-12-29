@@ -23,7 +23,7 @@ case "$mode" in
         signing=(--ks-key-alias "$RUSTUBE_KEY_ALIAS" --ks-pass env:RUSTUBE_STORE_PASSWORD --key-pass env:RUSTUBE_KEY_PASSWORD)
         ;;
     debug)
-        identity=(--rename-manifest-package io.github.faisaljs.rustube.debug)
+        identity=(--rename-manifest-package io.github.faisaljs.rustube.debug --rename-resources-package io.github.faisaljs.rustube.debug)
         key="$HOME/.android/debug.keystore"
         if [[ ! -f "$key" ]]; then
             mkdir -p "$(dirname "$key")"
@@ -46,8 +46,17 @@ manifest=AndroidManifest.xml
 if [[ "$mode" == release ]]; then
     manifest="$out/AndroidManifest.xml"
     sed '/android.permission.INTERNET/a\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' AndroidManifest.xml > "$manifest"
+elif [[ "$mode" == debug ]]; then
+    manifest="$out/AndroidManifest.xml"
+    sed 's/<application /<application android:debuggable="true" /' AndroidManifest.xml > "$manifest"
 fi
 "$tools/aapt2" link -o "$out/base.apk" --manifest "$manifest" "${identity[@]}" -I "$ANDROID_HOME/platforms/android-36/android.jar" "$out/icons.zip"
+# Compile just the Android lifecycle bridge. No Gradle or third-party Java libraries.
+platform="$ANDROID_HOME/platforms/android-36/android.jar"
+classes=$(mktemp -d "$out/classes.XXXXXX")
+trap 'rm -rf "$classes"' EXIT
+javac -encoding UTF-8 -g:none -source 8 -target 8 -bootclasspath "$platform" -d "$classes" java/*.java
+"$tools/d8" --release --min-api 29 --lib "$platform" --output "$out" "$classes"/io/github/faisaljs/rustube/*.class
 cp ../LICENSE "$out/assets/Rustube-LICENSE.txt"
 cp ../THIRD_PARTY.md "$out/assets/"
 python3 licenses.py "${features[@]}" > "$out/assets/Rust-dependencies.txt"
@@ -56,7 +65,7 @@ package_apk() {
     shift
     local dest="$out/Rustube-$name.apk"
     cp "$out/base.apk" "$out/packed.apk"
-    (cd "$out" && touch -t 202401010000.00 assets/* "$@" && zip -Xq packed.apk assets/* "$@")
+    (cd "$out" && touch -t 202401010000.00 classes.dex assets/* "$@" && zip -Xq packed.apk classes.dex assets/* "$@")
     "$tools/zipalign" -f -P 16 4 "$out/packed.apk" "$out/aligned.apk"
     if [[ "$mode" == fdroid ]]; then
         mv "$out/aligned.apk" "$dest"

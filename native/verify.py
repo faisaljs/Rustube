@@ -33,6 +33,10 @@ for mode in sys.argv[1:] or ["release", "fdroid"]:
             require(sha256(apk.read_bytes()).hexdigest() == digest, "checksum mismatch")
             info = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], text=True)
             require(f"name='{manifest.get('package')}'" in info, "incorrect package")
+            require("launchable-activity: name='io.github.faisaljs.rustube.RustubeActivity'" in info,
+                    "missing share activity")
+            require("application-debuggable" not in info, "debuggable build")
+            require(("android.permission.REQUEST_INSTALL_PACKAGES" in info) == signed, "wrong installer permission")
             for field in ("versionCode", "versionName"):
                 require(f"{field}='{manifest.get(android + field)}'" in info, field)
             subprocess.run([tools / "zipalign", "-c", "-P", "16", "4", apk], check=True)
@@ -48,10 +52,18 @@ for mode in sys.argv[1:] or ["release", "fdroid"]:
                 expected = {f"lib/{abi}/{lib}.so" for abi in (abis if target == "universal" else [target])
                             for lib in ["librustube", "libffmpeg"]}
                 require({n for n in z.namelist() if n.startswith("lib/")} == expected, "ABI or library mismatch")
-                require(not any(n.endswith(".dex") for n in z.namelist()), "unexpected bytecode")
+                require([n for n in z.namelist() if n.endswith(".dex")] == ["classes.dex"], "incorrect bridge")
+                dex = z.read("classes.dex")
+                require(dex == full.read("classes.dex") and dex.startswith(b"dex\n"), "bridge mismatch")
+                for cls in [b"RustubeActivity", b"DownloadService"]:
+                    require(b"Lio/github/faisaljs/rustube/" + cls + b";" in dex, "missing Android class")
+                for permission in ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS", "WAKE_LOCK"]:
+                    require(f"name='android.permission.{permission}'" in info, f"missing {permission}")
                 for name in expected:
                     data = z.read(name)
                     require(data.startswith(b"\x7fELF") and data == full.read(name), name)
                     if name.endswith("librustube.so"):
                         require((source in data) == signed, "wrong update channel")
+                        for callback in [b"RustubeActivity_receive", b"DownloadService_drain", b"DownloadService_command"]:
+                            require(b"Java_io_github_faisaljs_rustube_" + callback in data, "missing JNI callback")
             print(mode, apk.name, "OK")

@@ -1,6 +1,6 @@
 use crate::android::Android;
+use crate::model::{Mode, Saved};
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     path::Path,
@@ -14,25 +14,7 @@ use std::{
 };
 use youtube_extract::client;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Mode {
-    #[default]
-    Best,
-    FullHd,
-    Hd,
-    Sd,
-    Audio,
-    M4a,
-}
 impl Mode {
-    pub const ALL: [Mode; 6] = [
-        Self::Best,
-        Self::FullHd,
-        Self::Hd,
-        Self::Sd,
-        Self::Audio,
-        Self::M4a,
-    ];
     fn accepts(self, height: Option<u32>) -> bool {
         let limit = match self {
             Self::Best => return true,
@@ -43,26 +25,6 @@ impl Mode {
         };
         height.is_some_and(|h| h <= limit)
     }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Best => "Best video",
-            Self::FullHd => "1080p",
-            Self::Hd => "720p",
-            Self::Sd => "480p",
-            Self::M4a => "M4A",
-            Self::Audio => "MP3",
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Saved {
-    pub title: String,
-    pub uri: String,
-    pub mime: String,
-    pub bytes: u64,
-    #[serde(default)]
-    pub source: Option<(String, Mode)>,
 }
 pub enum Update {
     Title(String),
@@ -73,10 +35,12 @@ pub enum Update {
 }
 
 pub struct Job {
+    pub http: reqwest::Client,
     pub link: String,
     pub mode: Mode,
     pub cancel: Arc<AtomicBool>,
     pub events: Sender<Update>,
+    pub covers: bool,
 }
 
 impl Job {
@@ -127,8 +91,11 @@ impl Job {
         let name = format!("{}.{}", stem(title), ext);
         let bytes = output.metadata()?.len();
         let uri = android.publish(&output, &name, mime)?;
+        crate::covers::store(android, &self.link, dir);
         let _ = self.events.send(Update::Saved(Saved {
             title: name,
+            favorite: false,
+            cover_link: None,
             uri,
             mime: mime.to_owned(),
             bytes,
@@ -153,22 +120,45 @@ impl Job {
         dir: &Path,
         android: &Android,
     ) -> Result<(String, &'static str, &'static str)> {
+        use youtube_extract::ExtractError;
         use youtube_extract::decode::streams;
-        let http = client::transfer_client()?;
-        let info = tokio::time::timeout(Duration::from_secs(18), streams(&http, id))
-            .await
+        let http = &self.http;
+        let request = || tokio::time::timeout(Duration::from_secs(18), streams(http, id));
+        let mut result = request().await;
+        // Retry only a transient player lookup. Track requests already resume
+        // at their last byte and publishing a file must never run twice.
+        if result.is_err()
+            || matches!(&result, Ok(Err(ExtractError::Http(e)))
+            if e.is_connect() || e.is_timeout() || e.status().is_some_and(|s| s.is_server_error()))
+        {
+            self.report("Connection interrupted. Retrying…", 0.);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            result = request().await;
+        }
+        let info = result
             .context("YouTube took too long to respond.")?
             .map_err(|e| match e {
-                youtube_extract::ExtractError::Api(reason) => anyhow::anyhow!("{}", reason),
-                youtube_extract::ExtractError::NoFormats => {
+                ExtractError::Api(reason) => anyhow::anyhow!("{}", reason),
+                ExtractError::NoFormats => {
                     anyhow::anyhow!("No supported public YouTube streams are available.")
+                }
+                ExtractError::Http(e)
+                    if e.status() == Some(reqwest::StatusCode::TOO_MANY_REQUESTS) =>
+                {
+                    anyhow::anyhow!("YouTube is limiting requests. Wait before retrying.")
                 }
                 _ => anyhow::anyhow!(
                     "Could not reach the YouTube player. Check your connection and retry."
                 ),
             })?;
         let _ = self.events.send(Update::Title(info.title.clone()));
-        self.prepare_media(&http, &info, dir, android).await
+        let media = self.prepare_media(http, &info, dir, android);
+        tokio::pin!(media);
+        // Artwork must never delay or fail a download, even on a slow network.
+        tokio::select! {
+            result = &mut media => result,
+            _ = crate::covers::fetch(http, id, dir), if self.covers => media.await,
+        }
     }
 
     async fn prepare_media(

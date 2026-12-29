@@ -1,25 +1,34 @@
 # Rustube
 
-Rustube downloads public YouTube videos, Shorts and playlists on Android 10 and newer with OpenGL ES 3.0. The interface, YouTube extractor, queue and Android integration are written in Rust. FFmpeg joins video and audio tracks and converts audio to MP3.
+Rustube downloads public YouTube videos, Shorts and playlists on Android 10 and newer with OpenGL ES 3.0. The interface, YouTube extractor, download engine and queue are written in Rust. A small Java bridge connects them to Android activity, foreground service and notification callbacks. FFmpeg joins video and audio tracks and converts audio to MP3.
 
 ## Download from YouTube
 
-1. Share a YouTube video, Short or playlist to Rustube, or tap **Paste**. A new share opens the Download screen even if Rustube is already running. You can paste up to 50 video links and one playlist together.
-2. For a playlist, tap **Preview playlist**. Review the titles and tap rows to change your selection. Use **Select none** to start with an empty selection. On a watch link that includes a list, choose **Choose from playlist** to see the list, or download just the linked video.
+1. Share a YouTube video, Short or playlist to Rustube, or tap **Paste**. A new share opens Home even if Rustube is already running. You can paste up to 50 video links and one playlist together.
+2. For a playlist, tap **Preview playlist**. For a YouTube Mix, tap **Preview Mix**. Review the titles and tap rows to change your selection. Use **Select none** to start with an empty selection. On a watch link that includes a list, choose **Choose from playlist** to see the list, or download just the linked video.
 3. Choose **Video** and pick Best, 1080p, 720p or 480p. Each resolution is an upper limit. **Audio** offers MP3 conversion and M4A when the original MP4 audio track is available. The choice applies to the whole batch.
-4. Tap **Download**. Rustube works through the queue one video at a time and downloads separate audio and video tracks in parallel. Keep the app open until it finishes. Files go to **Downloads/Rustube**.
+4. Tap **Download**. Rustube works through the queue one video at a time and downloads separate audio and video tracks in parallel. You can switch apps or turn off the screen. Share more links and tap **Add to queue** while a download is running. Files go to **Downloads/Rustube**.
 
-**Hold** lets the current download finish and pauses the waiting jobs. Tap **×** to cancel a job, or use the trash icon and confirm **Clear queue** to remove waiting items. After an interruption, tap **Start** to restart pending files from the beginning.
+Open **Queue** to follow progress and manage waiting links. Tap the up arrow to move a waiting link to the front. **Hold** lets the current download finish and pauses the waiting jobs. Tap **×** to cancel a job, or use the trash icon and confirm **Clear queue** to remove waiting items. If a video fails, the next job starts. Failed entries keep their error and format until you tap **Retry**, **Retry all** or **Dismiss**.
+
+Allow notifications to follow progress, cancel the active job, or hold and resume waiting jobs. Tap the notification to open Rustube. In **Settings → Notifications**, switch off **Queue results** to silence the final summary or open Android notification settings to change access. Downloads work with notifications disabled.
+
+After a force stop, reboot or [Android background time limit](https://developer.android.com/develop/background-work/services/fgs/timeout), reopen Rustube and tap **Start** in Queue. Interrupted files restart from the beginning. **Resume queue** restarts interrupted work on launch unless you chose Hold.
 
 ## Library and settings
 
-**Library** shows up to 100 recent files. Search by filename, filter by media type or sort by name, size or date. Tap a file to open it. The **…** menu shows the full name and lets you share or hide the file. You have eight seconds to undo a hide.
+**Library** shows up to 100 recent files. Switch between grid and list, search by filename, filter by media type or sort by name, size or date. Tap a file to open it. Use **…** for more options.
 
-In **Settings**, choose the default format, resume interrupted queues automatically, skip previously saved links in the same format, disable history, clear your library or reduce motion. Held queues stay paused. Duplicate detection uses the source and format recorded for new downloads in the library. Hiding a file or clearing history keeps the file on your device.
+- **Favorite** adds a star. Tap the star on Home to see favorites.
+- **Use link** brings a saved link and its format back to Home when the input is empty.
+- **Get YouTube cover** fetches artwork for an entry with a saved source. For older files, copy the YouTube video link and tap **Paste YouTube cover link**. Rustube can also show a frame from a local video. A graphic appears when no preview is available.
+- **Share** passes the file to another app. **Hide from list** removes the entry and keeps the file on your device. You have eight seconds to undo a hide.
+
+In **Settings**, choose the default format, resume interrupted queues, skip saved links in the same format, reduce motion or control automatic cover downloads. You can open directly in Library, turn off recent files on Home or disable history. Under **Motion**, replay or disable the launch animation independently of other transitions. Opening a shared link skips the intro. Held queues stay paused. Clearing history removes favorites, saved links and cached covers. Downloaded files remain in Downloads/Rustube.
 
 ## Link support
 
-Rustube accepts YouTube watch, Shorts, embed, youtu.be and public playlist links, as well as individual video IDs. Previews include up to 500 unique public videos. A partial preview is marked if the list is longer or a later page cannot load. Ongoing live broadcasts, private videos and content requiring sign-in are unsupported. Availability depends on the public streams YouTube returns. Only download material you have permission to save.
+Rustube accepts YouTube watch, Shorts, embed, youtu.be and public playlist links, as well as individual video IDs. Fixed playlist previews include up to 500 unique public videos. A YouTube Mix is a changing list. Rustube shows the current public batch from the watch page, which may differ from the selection in a signed-in YouTube account. For a watch link with a Mix, use **Choose from Mix**. A partial preview is marked if the list is longer or a later page cannot load. Ongoing live broadcasts, private videos and content requiring sign-in are unsupported. Availability depends on the public streams YouTube returns. Only download material you have permission to save.
 
 ## Install and update
 
@@ -42,7 +51,7 @@ cargo test --workspace --locked
 bash native/build.sh all debug
 ```
 
-Find debug APKs under `native/target/debug/`. The debug package has a separate `.debug` suffix. To build one architecture, replace `all` with `arm64-v8a`, `armeabi-v7a`, `x86` or `x86_64`. Run `cargo test --workspace --locked -- --include-ignored` to include the live YouTube sample.
+Find debug APKs under `native/target/debug/`. The debug package has a separate `.debug` suffix and saves media to **Downloads/Rustube-debug**. To build one architecture, replace `all` with `arm64-v8a`, `armeabi-v7a`, `x86` or `x86_64`. Run `cargo test --workspace --locked -- --include-ignored` to include the live YouTube sample.
 
 The app uses egui and Android NativeActivity. YouTube extraction lives in `crates/youtube-extract/`. [The media build](native/build-media.sh) verifies both source archives and cross-compiles FFmpeg with LAME for local files. It caches the helper by architecture, build script and NDK version. No Python, yt-dlp or JavaScript runtime is packaged.
 

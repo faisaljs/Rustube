@@ -1,17 +1,19 @@
 //! Shared type, color and interaction rules for the downloader.
 use eframe::egui::{self, *};
-pub const BG: Color32 = Color32::from_rgb(10, 16, 23);
-pub const SURFACE: Color32 = Color32::from_rgb(22, 32, 44);
-pub const BORDER: Color32 = Color32::from_rgb(41, 56, 71);
-pub const FIELD: Color32 = Color32::from_rgb(12, 20, 30);
-pub const WHITE: Color32 = Color32::from_rgb(242, 247, 251);
-pub const MUTED: Color32 = Color32::from_rgb(163, 180, 199);
-pub const MINT: Color32 = Color32::from_rgb(100, 241, 202);
-pub const INK: Color32 = Color32::from_rgb(6, 37, 38);
-pub const SELECTED: Color32 = Color32::from_rgb(26, 63, 63);
-pub const CORAL: Color32 = Color32::from_rgb(255, 157, 143);
-pub const LILAC: Color32 = Color32::from_rgb(184, 167, 255);
-pub const SKY: Color32 = Color32::from_rgb(121, 191, 255);
+pub const BG: Color32 = Color32::from_rgb(21, 18, 24);
+pub const SURFACE: Color32 = Color32::from_rgb(40, 35, 45);
+pub const ELEVATED: Color32 = Color32::from_rgb(57, 49, 65);
+pub const BORDER: Color32 = Color32::from_rgb(78, 68, 86);
+pub const FIELD: Color32 = Color32::from_rgb(28, 24, 33);
+pub const WHITE: Color32 = Color32::from_rgb(253, 245, 250);
+pub const MUTED: Color32 = Color32::from_rgb(196, 182, 202);
+pub const PEACH: Color32 = Color32::from_rgb(255, 175, 137);
+pub const INK: Color32 = Color32::from_rgb(49, 21, 16);
+pub const SELECTED: Color32 = Color32::from_rgb(90, 53, 48);
+pub const CORAL: Color32 = Color32::from_rgb(255, 155, 168);
+pub const LILAC: Color32 = Color32::from_rgb(209, 174, 255);
+pub const SKY: Color32 = Color32::from_rgb(165, 201, 255);
+pub const PLUM: Color32 = Color32::from_rgb(77, 55, 103);
 
 pub fn fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
@@ -87,9 +89,8 @@ pub fn text(p: &Painter, r: Rect, s: &str, font: FontId, color: Color32) {
 pub fn panel() -> egui::Frame {
     egui::Frame::NONE
         .fill(SURFACE)
-        .stroke(Stroke::new(1., BORDER))
-        .corner_radius(22)
-        .inner_margin(15)
+        .corner_radius(26)
+        .inner_margin(16)
 }
 pub fn tap(
     ui: &Ui,
@@ -114,6 +115,12 @@ pub fn tap(
 }
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Home,
+    Grid,
+    Star,
+    Starred,
+    Up,
+    Queue,
     Link,
     Copy,
     Close,
@@ -160,6 +167,61 @@ pub fn icon(p: &Painter, c: Pos2, s: f32, glyph: Icon, fg: Color32) {
         );
     };
     match glyph {
+        Icon::Home => {
+            line(&[
+                (3., 10.),
+                (12., 2.8),
+                (21., 10.),
+                (21., 20.),
+                (20., 21.),
+                (15., 21.),
+                (15., 14.),
+                (9., 14.),
+                (9., 21.),
+                (4., 21.),
+                (3., 20.),
+                (3., 10.),
+            ]);
+        }
+        Icon::Grid => {
+            for y in [3., 14.] {
+                for x in [3., 14.] {
+                    rect(x, y, x + 7., y + 7.);
+                }
+            }
+        }
+        Icon::Star | Icon::Starred => {
+            let mut path = vec![];
+            for i in 0..10 {
+                let angle = std::f32::consts::PI * (i as f32 * 0.2 - 0.5);
+                let r = if i % 2 == 0 { 10. } else { 5.3 };
+                path.push(c + Vec2::angled(angle) * r * scale);
+            }
+            path.push(path[0]);
+            if matches!(glyph, Icon::Starred) {
+                p.circle_filled(c, 5.2 * scale, fg);
+                for pair in path.windows(2) {
+                    p.add(Shape::convex_polygon(
+                        vec![c, pair[0], pair[1]],
+                        fg,
+                        Stroke::NONE,
+                    ));
+                }
+            }
+            p.add(Shape::line(path, stroke));
+        }
+        Icon::Up => {
+            line(&[(5., 4.), (19., 4.)]);
+            line(&[(6., 14.), (12., 8.), (18., 14.)]);
+            line(&[(12., 8.), (12., 21.)]);
+        }
+        Icon::Queue => {
+            line(&[(3., 5.), (20., 5.)]);
+            line(&[(3., 11.), (12., 11.)]);
+            line(&[(3., 17.), (10., 17.)]);
+            line(&[(18., 10.), (18., 21.)]);
+            line(&[(14., 17.), (18., 21.), (22., 17.)]);
+        }
         Icon::Download => {
             line(&[(12., 2.5), (12., 15.5)]);
             line(&[(6.5, 10.), (12., 15.5), (17.5, 10.)]);
@@ -294,7 +356,7 @@ pub fn button(
 ) -> bool {
     let res = tap(ui, r, name, name, None);
     let p = ui.painter();
-    let main = fill == MINT;
+    let main = fill == PEACH || fill == LILAC;
     let pressed = tween(
         ui,
         res.id.with("pressed"),
@@ -305,14 +367,14 @@ pub fn button(
     let font = if main { bold(16.) } else { medium(14.) };
     let galley = p.layout_no_wrap(name.to_owned(), font, fg);
     let extra = if glyph.is_some() {
-        if main { 28. } else { 23. }
+        if main { 29. } else { 22. }
     } else {
         0.
     };
     let x = r.center().x - (galley.size().x + extra) * 0.5;
     p.rect_filled(
         r,
-        if main { 15 } else { 11 },
+        if main { 28 } else { 18 },
         fill.gamma_multiply(1. - 0.23 * pressed),
     );
     if let Some(g) = glyph {
@@ -333,10 +395,20 @@ pub fn button(
 }
 pub fn symbol(ui: &Ui, r: Rect, name: &str, glyph: Icon, fg: Color32) -> bool {
     let res = tap(ui, r, name, name, None);
-    if res.is_pointer_button_down_on() {
-        ui.painter().circle_filled(r.center(), 18., BORDER);
+    let pressed = transition(
+        ui,
+        res.id.with("press"),
+        res.is_pointer_button_down_on(),
+        0.10,
+    );
+    if pressed > 0. {
+        ui.painter().circle_filled(
+            r.center(),
+            18. + 4. * pressed,
+            BORDER.gamma_multiply(pressed),
+        );
     }
-    icon(ui.painter(), r.center(), 21., glyph, fg);
+    icon(ui.painter(), r.center(), 21. - 2. * pressed, glyph, fg);
     res.clicked()
 }
 pub fn fade(p: &Painter, r: Rect, start: Color32, end: Color32, vertical: bool) {
@@ -354,6 +426,15 @@ pub fn fade(p: &Painter, r: Rect, start: Color32, end: Color32, vertical: bool) 
     p.add(Shape::mesh(mesh));
 }
 
+pub fn smooth(t: f32) -> f32 {
+    t * t * (3. - 2. * t)
+}
+pub fn ease_out(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
+pub fn transition(ui: &Ui, id: Id, active: bool, seconds: f32) -> f32 {
+    smooth(tween(ui, id, active as u8 as f32, seconds))
+}
 pub fn tween(ui: &Ui, id: Id, target: f32, seconds: f32) -> f32 {
     ui.ctx().animate_value_with_time(
         id,
@@ -376,7 +457,7 @@ pub fn toggle(ui: &mut Ui, name: &str, detail: &str, value: &mut bool) {
     if res.clicked() {
         *value = !*value;
     }
-    let t = tween(ui, res.id.with("switch"), *value as u8 as f32, 0.15);
+    let t = transition(ui, res.id.with("switch"), *value, 0.19);
     let p = ui.painter();
     text(
         p,
@@ -386,11 +467,11 @@ pub fn toggle(ui: &mut Ui, name: &str, detail: &str, value: &mut bool) {
         WHITE,
     );
     p.galley(r.min + vec2(0., 33.), subtitle, MUTED);
-    let track = Rect::from_center_size(r.right_center() - vec2(23., 0.), vec2(44., 26.));
-    p.rect_filled(track, 13, if *value { MINT } else { BORDER });
+    let track = Rect::from_center_size(r.right_center() - vec2(25., 0.), vec2(50., 30.));
+    p.rect_filled(track, 16, BORDER.lerp_to_gamma(PEACH, t));
     p.circle_filled(
-        track.left_center() + vec2(13. + 18. * t, 0.),
-        9.,
+        track.left_center() + vec2(15. + 20. * t, 0.),
+        8. + 3. * t,
         if *value { INK } else { WHITE },
     );
 }

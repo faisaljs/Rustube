@@ -14,16 +14,18 @@ crate-type = ["cdylib"]
 test = false
 doctest = false
 
-[target.'cfg(target_os = "android")'.dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
-anyhow = "1"
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
 youtube-extract = { path = "../crates/youtube-extract" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+anyhow = "1"
 tokio.workspace = true
 reqwest.workspace = true
 aws-lc-rs = { version = "1", optional = true, default-features = false, features = ["non-fips"] }
 semver = { version = "1", optional = true }
-serde.workspace = true
-serde_json.workspace = true
 eframe = { version = "0.38.1", default-features = false, features = ["android-native-activity", "default_fonts", "glow"] }
 # Rasterize Android's bitmap emoji in downloaded filenames.
 epaint = { version = "0.38.1", features = ["color_fonts"] }

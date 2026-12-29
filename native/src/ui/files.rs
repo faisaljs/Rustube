@@ -1,8 +1,6 @@
 use super::*;
-use std::{
-    collections::HashMap,
-    sync::mpsc::{SyncSender, sync_channel},
-};
+mod previews;
+use previews::Previews;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Filter {
@@ -10,6 +8,7 @@ pub(super) enum Filter {
     All,
     Video,
     Audio,
+    Favorites,
     // Earlier builds could save photos. Keep them visible under All.
     Photo,
 }
@@ -23,9 +22,10 @@ impl Filter {
     }
     fn style(self) -> (Icon, Color32, Color32) {
         match self {
-            Self::Audio => (Icon::Music, LILAC, Color32::from_rgb(45, 38, 71)),
-            Self::Photo => (Icon::Image, MINT, SELECTED),
-            _ => (Icon::Film, SKY, Color32::from_rgb(26, 46, 72)),
+            Self::Audio => (Icon::Music, LILAC, PLUM),
+            Self::Favorites => (Icon::Star, PEACH, SELECTED),
+            Self::Photo => (Icon::Image, PEACH, SELECTED),
+            _ => (Icon::Film, PEACH, SELECTED),
         }
     }
 }
@@ -47,75 +47,15 @@ pub(super) struct FileList {
     error: Option<String>,
     undo: Option<(usize, Saved, Instant)>,
     previews: Option<Previews>,
+    cover: Option<CoverRequest>,
 }
-struct Previews {
-    requests: SyncSender<String>,
-    results: Receiver<(String, Option<ColorImage>)>,
-    cache: HashMap<String, Option<TextureHandle>>,
+struct CoverRequest {
+    uri: String,
+    link: String,
+    worker: Worker<anyhow::Result<Vec<u8>>>,
 }
-impl Previews {
-    fn new(android: Android, ctx: Context) -> Self {
-        let (requests, work) = sync_channel::<String>(8);
-        let (done, results) = channel();
-        let _ = std::thread::Builder::new()
-            .name("file-preview".into())
-            .spawn(move || {
-                for uri in work {
-                    let image = android.thumbnail(&uri).ok();
-                    if done.send((uri, image)).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-            });
-        Self {
-            requests,
-            results,
-            cache: HashMap::new(),
-        }
-    }
-    fn update(&mut self, ctx: &Context, history: &[Saved]) {
-        while let Ok((uri, image)) = self.results.try_recv() {
-            let texture = image.map(|img| ctx.load_texture(&uri, img, TextureOptions::LINEAR));
-            self.cache.insert(uri, texture);
-        }
-        if self.cache.len() > 100 {
-            self.cache
-                .retain(|url, _| history.iter().any(|s| &s.uri == url));
-        }
-    }
-    fn draw(&mut self, ui: &Ui, rect: Rect, file: &Saved) {
-        let category = Filter::of(file);
-        let (glyph, tint, base) = category.style();
-        let p = ui.painter();
-        if category != Filter::Audio
-            && !self.cache.contains_key(&file.uri)
-            && self.requests.try_send(file.uri.clone()).is_ok()
-        {
-            self.cache.insert(file.uri.clone(), None);
-        }
-        if let Some(Some(texture)) = self.cache.get(&file.uri) {
-            let ratio = rect.aspect_ratio() / texture.aspect_ratio();
-            let size = vec2(ratio.min(1.), (1. / ratio).min(1.));
-            let uv = Rect::from_center_size(pos2(0.5, 0.5), size);
-            Image::new((texture.id(), rect.size()))
-                .uv(uv)
-                .corner_radius(12)
-                .paint_at(ui, rect);
-            if category == Filter::Video {
-                let c = rect.center();
-                p.circle_filled(c, 10., Color32::from_black_alpha(153));
-                p.add(Shape::convex_polygon(
-                    vec![c + vec2(-2.6, -4.5), c + vec2(5., 0.), c + vec2(-2.6, 4.5)],
-                    WHITE,
-                    Stroke::NONE,
-                ));
-            }
-        } else {
-            p.rect_filled(rect, 12, base);
-            icon(p, rect.center(), 24., glyph, tint);
-        }
-    }
+fn stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(name, _)| name)
 }
 fn bytes(n: u64) -> String {
     if n >= 1_000_000_000 {
@@ -129,14 +69,21 @@ fn bytes(n: u64) -> String {
     }
 }
 impl FileList {
-    fn controls(&mut self, ui: &mut Ui, count: usize) {
+    pub(super) fn select(&mut self, filter: Filter) {
+        self.filter = filter;
+        self.search.clear();
+        self.sorting = false;
+        self.details = None;
+        self.error = None;
+    }
+    fn controls(&mut self, ui: &mut Ui, count: usize, grid: &mut bool) {
         let head = row(ui, 48.);
         let p = ui.painter();
         let name = p.text(
             head.left_center(),
             Align2::LEFT_CENTER,
             "Library",
-            bold(28.),
+            bold(30.),
             WHITE,
         );
         let badge =
@@ -149,7 +96,20 @@ impl FileList {
             medium(13.),
             MUTED,
         );
+        let switch = part(head, head.width() - 100., 48.);
         let sort = part(head, head.width() - 48., 48.);
+        p.circle_filled(switch.center(), 21., SURFACE);
+        p.circle_filled(sort.center(), 21., SURFACE);
+        if symbol(
+            ui,
+            switch,
+            if *grid { "List view" } else { "Grid view" },
+            if *grid { Icon::List } else { Icon::Grid },
+            LILAC,
+        ) {
+            *grid = !*grid;
+            self.details = None;
+        }
         if symbol(
             ui,
             sort,
@@ -162,7 +122,7 @@ impl FileList {
             if self.order == Order::Newest {
                 MUTED
             } else {
-                MINT
+                PEACH
             },
         ) {
             self.sorting = !self.sorting;
@@ -186,7 +146,7 @@ impl FileList {
                     name,
                     None,
                     if active { SELECTED } else { SURFACE },
-                    if active { MINT } else { WHITE },
+                    if active { PEACH } else { WHITE },
                 ) {
                     self.order = order;
                     self.sorting = false;
@@ -195,7 +155,7 @@ impl FileList {
         }
         ui.add_space(12.);
         let field = row(ui, 52.);
-        ui.painter().rect_filled(field, 14, SURFACE);
+        ui.painter().rect_filled(field, 26, SURFACE);
         icon(
             ui.painter(),
             field.left_center() + vec2(20., 0.),
@@ -232,11 +192,12 @@ impl FileList {
         ui.add_space(6.);
         let tabs = row(ui, 48.);
         let p = ui.painter();
-        p.hline(tabs.x_range(), tabs.bottom(), Stroke::new(1., BORDER));
+
         let options = [
             (Filter::All, "All"),
             (Filter::Video, "Videos"),
             (Filter::Audio, "Audio"),
+            (Filter::Favorites, "Favorites"),
         ];
         let w = tabs.width() / options.len() as f32;
         let index = options
@@ -244,14 +205,8 @@ impl FileList {
             .position(|x| x.0 == self.filter)
             .unwrap_or_default();
         let slide = tween(ui, Id::unique("library-tabs"), index as f32, 0.18);
-        p.rect_filled(
-            Rect::from_center_size(
-                tabs.left_bottom() + vec2(w * (0.5 + slide), 0.),
-                vec2(54., 3.),
-            ),
-            2,
-            MINT,
-        );
+        let selected = part(tabs, w * slide, w).shrink2(vec2(1., 5.));
+        p.rect_filled(selected, 19, SELECTED);
         for (i, (filter, name)) in options.into_iter().enumerate() {
             let r = part(tabs, i as f32 * w, w);
             let active = filter == self.filter;
@@ -263,8 +218,8 @@ impl FileList {
                 r.center(),
                 Align2::CENTER_CENTER,
                 name,
-                medium(14.),
-                if active { MINT } else { MUTED },
+                medium(if w < 78. { 12. } else { 14. }),
+                if active { PEACH } else { MUTED },
             );
             if response.clicked() {
                 self.details = None;
@@ -276,6 +231,33 @@ impl FileList {
     }
 }
 impl Rustube {
+    pub(super) fn poll_cover(&mut self) {
+        let f = &mut self.view.files;
+        let Some(request) = &f.cover else {
+            return;
+        };
+        let result = match request.worker.poll() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Ok(Ok(bytes)) => covers::replace(&self.android, &request.link, &bytes),
+            _ => Err(anyhow::anyhow!("Cover request failed")),
+        };
+        let Some(request) = f.cover.take() else {
+            return;
+        };
+        if result.is_ok() {
+            if let Some(item) = self.history.iter_mut().find(|i| i.uri == request.uri)
+                && item.source.is_none()
+            {
+                item.cover_link = Some(request.link);
+                Self::persist_history(&self.android, &self.history);
+            }
+            covers::prune(&self.android, &self.history);
+            f.previews = None;
+        } else if f.details.as_ref() == Some(&request.uri) {
+            f.error = Some("Couldn’t load this cover. Check the link or try again later.".into());
+            f.reveal = true;
+        }
+    }
     // Keep the action reachable even when the hidden row was far down the list.
     pub(super) fn feedback(&mut self, ui: &mut Ui, margin: f32) {
         let f = &mut self.view.files;
@@ -285,8 +267,8 @@ impl Rustube {
             .undo
             .as_ref()
             .and_then(|(_, _, start)| undo_time.checked_sub(start.elapsed()));
-        if remaining.is_none() {
-            f.undo = None;
+        if remaining.is_none() && f.undo.take().is_some() {
+            covers::prune(&self.android, &self.history);
         }
         let Some(timeout) = remaining.or_else(|| {
             self.view
@@ -295,15 +277,43 @@ impl Rustube {
         }) else {
             return;
         };
-        ui.ctx().request_repaint_after(timeout);
+        let remaining = timeout.as_secs_f32();
+        let duration = if f.undo.is_some() {
+            undo_time
+        } else {
+            saved_time
+        }
+        .as_secs_f32();
+        let t = if ui.style().animation_time == 0. {
+            1.
+        } else {
+            ease_out(
+                ((duration - remaining) / 0.24)
+                    .min(remaining / 0.2)
+                    .clamp(0., 1.),
+            )
+        };
+        if t < 1. {
+            ui.ctx().request_repaint();
+        } else {
+            ui.ctx()
+                .request_repaint_after(if ui.style().animation_time == 0. {
+                    timeout
+                } else {
+                    Duration::from_secs_f32((remaining - 0.19).max(0.))
+                });
+        }
         Panel::bottom("download-feedback")
-            .exact_size(76.)
+            .exact_size(64. * t)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::NONE.fill(SURFACE))
+            .frame(egui::Frame::NONE.fill(BG))
             .show(ui, |ui| {
-                ui.add_space(6.);
-                let r = row(ui, 48.).shrink2(vec2(margin, 0.));
+                ui.multiply_opacity(t);
+                let bar = ui.max_rect().shrink2(vec2(margin, 0.));
+                let r = Rect::from_min_size(bar.min + vec2(12., 8.), vec2(bar.width() - 24., 48.));
+                ui.painter()
+                    .rect_filled(r.expand2(vec2(12., 4.)), 20, SURFACE);
                 if f.undo.is_some() {
                     text(
                         ui.painter(),
@@ -318,7 +328,7 @@ impl Rustube {
                         "Undo",
                         None,
                         SELECTED,
-                        MINT,
+                        PEACH,
                     ) && let Some((index, item, _)) = f.undo.take()
                     {
                         self.history.insert(index.min(self.history.len()), item);
@@ -331,14 +341,14 @@ impl Rustube {
                         r.left_center() + vec2(12., 0.),
                         18.,
                         Icon::Check,
-                        MINT,
+                        PEACH,
                     );
                     text(
                         ui.painter(),
                         part(r, 32., r.width() - 32.),
                         "Saved to Downloads/Rustube",
                         medium(14.),
-                        MINT,
+                        PEACH,
                     );
                 }
             });
@@ -351,7 +361,11 @@ impl Rustube {
             text(
                 ui.painter(),
                 part(r, 0., r.width() - 92.),
-                "Recent",
+                if r.width() < 300. {
+                    "Recent"
+                } else {
+                    "Recent downloads"
+                },
                 bold(20.),
                 WHITE,
             );
@@ -362,15 +376,16 @@ impl Rustube {
                     "View all",
                     Some(Icon::Next),
                     BG,
-                    MINT,
+                    PEACH,
                 )
             {
+                self.view.files.select(Filter::All);
                 self.view.navigate(Screen::Library);
             }
         }
         let f = &mut self.view.files;
         if !recent {
-            f.controls(ui, self.history.len());
+            f.controls(ui, self.history.len(), &mut self.settings.grid);
         }
         let query = if recent {
             String::new()
@@ -381,7 +396,12 @@ impl Rustube {
             .history
             .iter()
             .enumerate()
-            .filter(|(_, item)| recent || f.filter == Filter::All || Filter::of(item) == f.filter)
+            .filter(|(_, item)| {
+                recent
+                    || f.filter == Filter::All
+                    || Filter::of(item) == f.filter
+                    || (f.filter == Filter::Favorites && item.favorite)
+            })
             .filter(|(_, item)| query.is_empty() || item.title.to_lowercase().contains(&query))
             .take(if recent { 3 } else { 100 })
             .collect();
@@ -394,16 +414,16 @@ impl Rustube {
             if recent {
                 let r = row(ui, 86.);
                 let p = ui.painter();
-                p.rect_stroke(r, 17, Stroke::new(1., BORDER), StrokeKind::Inside);
+                p.rect_filled(r, 22, SURFACE);
                 let c = r.left_center() + vec2(36., 0.);
-                p.circle_filled(c, 22., SELECTED);
-                icon(p, c, 22., Icon::Folder, MINT);
+                p.circle_filled(c, 22., PLUM);
+                icon(p, c, 22., Icon::Share, LILAC);
                 let words = part(r, 72., r.width() - 80.);
                 text(
                     p,
                     words.translate(vec2(0., -11.)),
                     if self.settings.keep_history {
-                        "No downloads yet"
+                        "Share from YouTube"
                     } else {
                         "History is off"
                     },
@@ -413,7 +433,11 @@ impl Rustube {
                 text(
                     p,
                     words.translate(vec2(0., 11.)),
-                    "Downloads/Rustube",
+                    if self.settings.keep_history {
+                        "Videos, Shorts and playlists"
+                    } else {
+                        "Files save to Downloads/Rustube"
+                    },
                     body(13.),
                     MUTED,
                 );
@@ -422,7 +446,7 @@ impl Rustube {
             let r = row(ui, 128.);
             let p = ui.painter();
             let (glyph, fg, bg) = if f.filter == Filter::All {
-                (Icon::Folder, MINT, SELECTED)
+                (Icon::Folder, PEACH, SELECTED)
             } else {
                 f.filter.style()
             };
@@ -434,6 +458,7 @@ impl Rustube {
                 Filter::Video => "No videos yet",
                 Filter::Audio => "No audio yet",
                 Filter::Photo => "No photos yet",
+                Filter::Favorites => "No favorites yet",
             };
             p.text(
                 r.center() + vec2(0., 18.),
@@ -451,6 +476,8 @@ impl Rustube {
                 Align2::CENTER_CENTER,
                 if !query.is_empty() {
                     "Try another name or filter"
+                } else if f.filter == Filter::Favorites {
+                    "Open file options and tap Favorite"
                 } else {
                     "Files save to Downloads/Rustube"
                 },
@@ -464,81 +491,138 @@ impl Rustube {
             .get_or_insert_with(|| Previews::new(self.android.clone(), ui.ctx().clone()));
         previews.update(ui.ctx(), &self.history);
         let mut hide = None;
-        for (index, file) in list {
-            let r = row(ui, 76.);
-            let expanded = f.details.as_ref() == Some(&file.uri);
-            if !ui.is_rect_visible(r) && !expanded {
-                continue;
-            }
-            let open = tap(
-                ui,
-                part(r, 0., r.width() - 48.),
-                ("open", &file.uri),
-                &format!("Open {}", file.title),
-                None,
-            );
-            let more = part(r, r.width() - 48., 48.);
-            let toggle = tap(
-                ui,
-                more,
-                ("more", &file.uri),
-                "File options",
-                Some(expanded),
-            );
-            let p = ui.painter();
-            if open.is_pointer_button_down_on() || toggle.is_pointer_button_down_on() {
-                p.rect_filled(r, 13, SURFACE);
-            }
-            let pic = Rect::from_center_size(r.left_center() + vec2(33., 0.), vec2(66., 52.));
-            previews.draw(ui, pic, file);
-            let (name, ext) = file.title.rsplit_once('.').unwrap_or((&file.title, ""));
-            let label = part(r, 79., r.width() - 125.);
-            text(
-                p,
-                label.translate(vec2(0., -11.)),
-                name,
-                medium(15.5),
-                WHITE,
-            );
-            let format = ext.to_ascii_uppercase();
-            let (_, tint, _) = Filter::of(file).style();
-            let subtitle = label.left_center() + vec2(0., 12.);
-            let tag = p.text(subtitle, Align2::LEFT_CENTER, format, medium(12.), tint);
-            p.circle_filled(tag.right_center() + vec2(9., 0.), 1.6, MUTED);
-            p.text(
-                tag.right_center() + vec2(18., 0.),
-                Align2::LEFT_CENTER,
-                bytes(file.bytes),
-                body(13.),
-                MUTED,
-            );
-            icon(
-                p,
-                more.center() + vec2(8., 0.),
-                21.,
-                if expanded { Icon::Close } else { Icon::Dots },
-                MUTED,
-            );
-            if toggle.clicked() {
-                f.reveal = !expanded;
-                f.details = if expanded {
-                    None
+        let mut favorite = None;
+        let mut reuse = None;
+        let width = ui.available_width();
+        let grid = !recent && self.settings.grid && width >= 272.;
+        let columns = if grid {
+            ((width + 12.) / 150.).floor().clamp(2., 4.) as usize
+        } else {
+            1
+        };
+        let tile_width = (width + 12.) / columns as f32 - 12.;
+        let h = if grid { tile_width * 0.59 + 64. } else { 76. };
+        for chunk in list.chunks(columns) {
+            let bounds = row(ui, h);
+            let mut detail = None;
+            for (col, &(index, file)) in chunk.iter().enumerate() {
+                let r = part(bounds, col as f32 * (tile_width + 12.), tile_width);
+                let expanded = f.details.as_ref() == Some(&file.uri);
+                if expanded {
+                    detail = Some((index, file));
+                }
+                if !ui.is_rect_visible(r) {
+                    continue;
+                }
+                let more = Rect::from_center_size(
+                    r.right_bottom() - vec2(24., if grid { 32. } else { 38. }),
+                    vec2(48., 48.),
+                );
+                let open = tap(
+                    ui,
+                    part(r, 0., r.width() - 48.),
+                    ("open", &file.uri),
+                    &format!("Open {}", file.title),
+                    None,
+                );
+                let extra = grid
+                    && tap(
+                        ui,
+                        Rect::from_min_max(pos2(more.left(), r.top()), pos2(r.right(), more.top())),
+                        ("picture", &file.uri),
+                        &format!("Open {}", file.title),
+                        None,
+                    )
+                    .clicked();
+                let toggle = tap(
+                    ui,
+                    more,
+                    ("more", &file.uri),
+                    "File options",
+                    Some(expanded),
+                );
+                let p = ui.painter();
+                let pressed =
+                    open.is_pointer_button_down_on() || toggle.is_pointer_button_down_on();
+                if pressed || expanded || grid {
+                    p.rect_filled(
+                        r,
+                        16,
+                        if pressed || expanded {
+                            ELEVATED
+                        } else {
+                            SURFACE
+                        },
+                    );
+                }
+                let (pic, label) = if grid {
+                    (
+                        Rect::from_min_size(r.min, vec2(r.width(), h - 64.)),
+                        Rect::from_min_size(
+                            r.left_bottom() + vec2(10., -64.),
+                            vec2(r.width() - 46., 64.),
+                        ),
+                    )
                 } else {
-                    Some(file.uri.clone())
+                    let size = vec2(if r.width() < 305. { 82. } else { 96. }, 60.);
+                    (
+                        Rect::from_center_size(r.left_center() + vec2(size.x / 2., 0.), size),
+                        part(r, size.x + 12., r.width() - size.x - 54.),
+                    )
                 };
-                f.error = None;
+                previews.draw(ui, pic, file, &self.history);
+                let title = stem(&file.title);
+                text(
+                    p,
+                    label.translate(vec2(0., -10.)),
+                    title,
+                    medium(if grid { 14. } else { 16. }),
+                    WHITE,
+                );
+                let ext = file
+                    .title
+                    .rsplit_once('.')
+                    .map_or("", |(_, ext)| ext)
+                    .to_ascii_uppercase();
+                let (_, tint, _) = Filter::of(file).style();
+                let subtitle = format!("{}  ·  {}", ext, bytes(file.bytes));
+                text(
+                    p,
+                    label.translate(vec2(0., 12.)),
+                    &subtitle,
+                    medium(if grid { 12. } else { 13. }),
+                    tint,
+                );
+                icon(
+                    p,
+                    more.center() + vec2(if grid { 4. } else { 6. }, 0.),
+                    21.,
+                    if expanded { Icon::Close } else { Icon::Dots },
+                    MUTED,
+                );
+                if toggle.clicked() {
+                    f.reveal = !expanded;
+                    f.details = (!expanded).then(|| file.uri.clone());
+                    f.error = None;
+                }
+                if (open.clicked() || extra) && self.android.open(&file.uri, &file.mime).is_err() {
+                    f.reveal = true;
+                    f.details = Some(file.uri.clone());
+                    f.error = Some("Could not open the file. Check Downloads/Rustube.".into());
+                }
             }
-            if open.clicked() && self.android.open(&file.uri, &file.mime).is_err() {
-                f.reveal = true;
-                f.details = Some(file.uri.clone());
-                f.error = Some("Could not open the file. Check Downloads/Rustube.".into());
-            }
-            if expanded {
+            if let Some((index, file)) = detail {
+                ui.add_space(8.);
                 let details = panel().show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     label_text(ui, &file.title);
                     ui.add_space(5.);
-                    design::label(ui, "Downloads/Rustube", 13., MUTED);
+                    design::label(
+                        ui,
+                        format!("Downloads/Rustube  ·  {}", bytes(file.bytes)),
+                        13.,
+                        MUTED,
+                    );
                     ui.add_space(12.);
                     let bar = row(ui, 48.);
                     let width = (bar.width() - 8.) / 2.;
@@ -548,7 +632,7 @@ impl Rustube {
                         "Share",
                         Some(Icon::Share),
                         SELECTED,
-                        MINT,
+                        PEACH,
                     ) && self.android.share_file(&file.uri, &file.mime).is_err()
                     {
                         f.error = Some("Could not share this file.".into());
@@ -556,12 +640,70 @@ impl Rustube {
                     if button(
                         ui,
                         part(bar, width + 8., width),
-                        "Hide from list",
-                        None,
-                        FIELD,
-                        WHITE,
+                        if file.favorite {
+                            "Unfavorite"
+                        } else {
+                            "Favorite"
+                        },
+                        Some(if file.favorite {
+                            Icon::Starred
+                        } else {
+                            Icon::Star
+                        }),
+                        PLUM,
+                        LILAC,
                     ) {
+                        favorite = Some(index);
+                    }
+                    ui.add_space(8.);
+                    let bar = row(ui, 48.);
+                    let mut hide_area = bar;
+                    if let Some((link, mode)) = &file.source
+                        && self.input.is_empty()
+                    {
+                        if button(
+                            ui,
+                            part(bar, 0., width),
+                            "Use link",
+                            Some(Icon::Link),
+                            FIELD,
+                            WHITE,
+                        ) {
+                            reuse = Some((link.clone(), *mode));
+                        }
+                        hide_area = part(bar, width + 8., width);
+                    }
+                    if button(ui, hide_area, "Hide from list", None, FIELD, CORAL) {
                         hide = Some(index);
+                    }
+                    ui.add_space(8.);
+                    let bar = row(ui, 48.);
+                    let name = if f.cover.is_some() {
+                        "Loading cover…"
+                    } else if file.source.is_some() {
+                        "Get YouTube cover"
+                    } else {
+                        "Paste YouTube cover link"
+                    };
+                    if button(ui, bar, name, Some(Icon::Image), FIELD, LILAC) && f.cover.is_none() {
+                        let link = file.source.as_ref().map(|s| s.0.clone()).or_else(|| {
+                            let text = self.android.paste().ok()?;
+                            VideoLinks::parse(&text).links.into_iter().next()
+                        });
+                        f.error = None;
+                        if let Some(link) = link {
+                            let source = link.clone();
+                            f.cover = Some(CoverRequest {
+                                uri: file.uri.clone(),
+                                link,
+                                worker: Worker::start(ui.ctx(), async move {
+                                    covers::from_link(&source).await
+                                }),
+                            });
+                        } else {
+                            f.error = Some("Copy a YouTube video link first.".into());
+                            f.reveal = true;
+                        }
                     }
                     if let Some(message) = &f.error {
                         ui.add_space(8.);
@@ -569,21 +711,29 @@ impl Rustube {
                     }
                 });
                 if f.reveal {
-                    ui.scroll_to_rect(r.union(details.response.rect), None);
+                    ui.scroll_to_rect(bounds.union(details.response.rect), None);
                     f.reveal = false;
                 }
-            } else {
-                p.hline(
-                    pic.right() + 13. ..=r.right(),
-                    r.bottom(),
-                    Stroke::new(1., BORDER),
-                );
             }
+            ui.add_space(if grid { 12. } else { 4. });
+        }
+        if let Some(i) = favorite {
+            self.history[i].favorite = !self.history[i].favorite;
+            if f.filter == Filter::Favorites && !self.history[i].favorite {
+                f.details = None;
+            }
+            Self::persist_history(&self.android, &self.history);
         }
         if let Some(i) = hide {
             f.undo = Some((i, self.history.remove(i), Instant::now()));
             f.details = None;
             Self::persist_history(&self.android, &self.history);
+        }
+        if let Some((link, mode)) = reuse {
+            f.details = None;
+            self.view.show_download();
+            self.import_links(&link);
+            self.mode = mode;
         }
     }
 }

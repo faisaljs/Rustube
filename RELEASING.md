@@ -19,6 +19,15 @@ For a custom signing environment, set `RUSTUBE_KEYSTORE` to an absolute path and
 
 The release files are the five `Rustube-*.apk` files and their `.sha256` files in `native/target/release/`. Include the original `ffmpeg-8.1.4.tar.xz` and `lame-3.100.tar.gz` from `native/target/` when distributing the APKs. The build instructions and notices are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
+## Check downloads on a device
+
+Use the debug APK and two public samples you can save. Its private queue and Downloads/Rustube-debug folder are separate from the release app.
+
+1. Start a video, share a second link from YouTube while the first is active and tap **Add to queue**. Check that one item is active and one waiting.
+2. Leave Rustube. Check the progress notification, hold the waiting job and confirm only the first file finishes. Tap the notification to review the held queue, then tap **Start**.
+3. Queue an unavailable link followed by a working one. Check that the second file saves and the first remains in Queue with **Retry** and **Dismiss**. Compare the result summary to the saved files.
+4. Deny notifications and repeat the background check. Reopen Rustube and check Library for the completed files.
+
 ## Configure GitHub Actions once
 
 The [workflow](.github/workflows/rustube.yml) signs production APKs only for a matching version tag. Branch builds use a separate application ID and a debug key. A missing signing secret fails the tag job. Protect release tags and restrict workflow edits to trusted maintainers.
@@ -39,6 +48,6 @@ gh secret set RUSTUBE_KEY_PASSWORD --repo "$repo" < "$keys/password"
 
 1. Match the version in Cargo.toml, Cargo.lock, native/AndroidManifest.xml and the F-Droid recipe. Increment Android versionCode. Add the corresponding Fastlane changelog and review the privacy notice.
 2. Commit the release changes, push the reviewed commit to main and wait for the Android workflow to pass. Confirm that the public release page points to the intended repository.
-3. Tag that commit. For 1.1.0 run `git tag -a v1.1.0 -m 'Rustube 1.1.0'` followed by `git push origin v1.1.0`. Do not move a published tag.
+3. Tag that commit. For 1.2.0 run `git tag -a v1.2.0 -m 'Rustube 1.2.0'` followed by `git push origin v1.2.0`. Do not move a published tag.
 4. Check that the [release](https://github.com/faisaljs/Rustube/releases) contains all five verified APKs, their checksums and the two source archives. The stable updater requires the universal APK, its GitHub asset digest, the same release signer and a higher version code. Prereleases are excluded.
 5. For the first F-Droid submission, follow [the submission guide](fdroid/README.md).
