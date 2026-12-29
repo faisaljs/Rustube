@@ -39,6 +39,6 @@ gh secret set RUSTUBE_KEY_PASSWORD --repo "$repo" < "$keys/password"
 
 1. Match the version in Cargo.toml, Cargo.lock, native/AndroidManifest.xml and the F-Droid recipe. Increment Android versionCode. Add the corresponding Fastlane changelog and review the privacy notice.
 2. Commit the release changes, push the reviewed commit to main and wait for the Android workflow to pass. Confirm that the public release page points to the intended repository.
-3. Tag that commit. For 1.0.0 run `git tag -a v1.0.0 -m 'Rustube 1.0.0'` followed by `git push origin v1.0.0`. Do not move a published tag.
-4. Check that the [release](https://github.com/faisaljs/Rustube/releases) contains all five verified APKs, their checksums and the two source archives. The stable updater checks the latest published release with a universal APK. Prereleases are excluded.
+3. Tag that commit. For 1.1.0 run `git tag -a v1.1.0 -m 'Rustube 1.1.0'` followed by `git push origin v1.1.0`. Do not move a published tag.
+4. Check that the [release](https://github.com/faisaljs/Rustube/releases) contains all five verified APKs, their checksums and the two source archives. The stable updater requires the universal APK, its GitHub asset digest, the same release signer and a higher version code. Prereleases are excluded.
 5. For the first F-Droid submission, follow [the submission guide](fdroid/README.md).

@@ -1,3 +1,11 @@
+# Rustube 1.1.0
+
+- Open shared videos and Shorts in the existing download screen.
+- Preview public playlists, select individual videos and queue up to 500 playlist entries.
+- Choose 480p or 1080p video and original M4A audio in addition to Best, 720p and MP3.
+- Search the library, view transfer speed and customize download defaults, history, queue recovery and motion.
+- Check for stable GitHub updates automatically and verify the APK before opening Android’s installer. F-Droid manages its own updates.
+
 # Rustube 1.0.0
 
 - Download public YouTube videos and Shorts individually or queue up to 50 links.

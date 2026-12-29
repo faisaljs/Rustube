@@ -77,22 +77,161 @@ impl Android {
         result
     }
 
-    pub fn shared(&self) -> Result<String> {
+    pub fn task(&self) -> Result<(i32, bool)> {
+        self.call(|e, a| {
+            Ok((
+                e.call_method(a, "getTaskId", "()I", &[])?.i()?,
+                e.call_method(a, "isTaskRoot", "()Z", &[])?.z()?,
+            ))
+        })
+    }
+
+    // A share can start on the sender's back stack. Raise our own launcher task
+    // before finishing the temporary activity so Back never discards the queue.
+    pub fn show_launcher(&self, separate_task: bool) -> Result<()> {
+        self.call(|e, a| {
+            let pm = e
+                .call_method(
+                    a,
+                    "getPackageManager",
+                    "()Landroid/content/pm/PackageManager;",
+                    &[],
+                )?
+                .l()?;
+            let package = e
+                .call_method(a, "getPackageName", "()Ljava/lang/String;", &[])?
+                .l()?;
+            let intent = e
+                .call_method(
+                    pm,
+                    "getLaunchIntentForPackage",
+                    "(Ljava/lang/String;)Landroid/content/Intent;",
+                    &[(&package).into()],
+                )?
+                .l()?;
+            ensure!(!intent.is_null(), "Missing Rustube launcher");
+            const NEW_TASK: i32 = 0x10000000;
+            const SINGLE_TOP: i32 = 0x20000000;
+            const MULTIPLE_TASK: i32 = 0x08000000;
+            let flags = NEW_TASK
+                | if separate_task {
+                    MULTIPLE_TASK
+                } else {
+                    SINGLE_TOP
+                };
+            e.call_method(
+                &intent,
+                "addFlags",
+                "(I)Landroid/content/Intent;",
+                &[JValue::Int(flags)],
+            )?;
+            e.call_method(
+                a,
+                "startActivity",
+                "(Landroid/content/Intent;)V",
+                &[(&intent).into()],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn shared(&self) -> Result<Option<String>> {
         self.call(|e, a| {
             let intent = e
                 .call_method(a, "getIntent", "()Landroid/content/Intent;", &[])?
                 .l()?;
-            let key = e.new_string("android.intent.extra.TEXT")?;
-            let text = e
-                .call_method(
-                    intent,
-                    "getCharSequenceExtra",
-                    "(Ljava/lang/String;)Ljava/lang/CharSequence;",
-                    &[(&key).into()],
-                )?
+            let action = e
+                .call_method(&intent, "getAction", "()Ljava/lang/String;", &[])?
                 .l()?;
-            as_text(e, text)
+            let action = string(e, action)?;
+            if !matches!(
+                action.as_str(),
+                "android.intent.action.SEND"
+                    | "android.intent.action.SEND_MULTIPLE"
+                    | "android.intent.action.VIEW"
+            ) {
+                return Ok(None);
+            }
+            let mut parts = Vec::new();
+            let key = e.new_string("android.intent.extra.TEXT")?;
+            if action == "android.intent.action.SEND" {
+                let value = e
+                    .call_method(
+                        &intent,
+                        "getCharSequenceExtra",
+                        "(Ljava/lang/String;)Ljava/lang/CharSequence;",
+                        &[(&key).into()],
+                    )?
+                    .l()?;
+                parts.push(as_text(e, value)?);
+            } else if action == "android.intent.action.SEND_MULTIPLE" {
+                let list = e
+                    .call_method(
+                        &intent,
+                        "getCharSequenceArrayListExtra",
+                        "(Ljava/lang/String;)Ljava/util/ArrayList;",
+                        &[(&key).into()],
+                    )?
+                    .l()?;
+                if !list.is_null() {
+                    let size = e.call_method(&list, "size", "()I", &[])?.i()?;
+                    for i in 0..size.min(50) {
+                        parts.push(e.with_local_frame(6, |e| -> Result<String> {
+                            let value = e
+                                .call_method(&list, "get", "(I)Ljava/lang/Object;", &[i.into()])?
+                                .l()?;
+                            as_text(e, value)
+                        })?);
+                    }
+                }
+            }
+            let data = e
+                .call_method(&intent, "getDataString", "()Ljava/lang/String;", &[])?
+                .l()?;
+            parts.push(string(e, data)?);
+            let clip = e
+                .call_method(&intent, "getClipData", "()Landroid/content/ClipData;", &[])?
+                .l()?;
+            if !clip.is_null() {
+                let count = e.call_method(&clip, "getItemCount", "()I", &[])?.i()?;
+                for n in 0..count.min(50) {
+                    let (text, uri) = e.with_local_frame(10, |e| -> Result<_> {
+                        let item = e
+                            .call_method(
+                                &clip,
+                                "getItemAt",
+                                "(I)Landroid/content/ClipData$Item;",
+                                &[n.into()],
+                            )?
+                            .l()?;
+                        let text = e
+                            .call_method(&item, "getText", "()Ljava/lang/CharSequence;", &[])?
+                            .l()?;
+                        let uri = e
+                            .call_method(&item, "getUri", "()Landroid/net/Uri;", &[])?
+                            .l()?;
+                        Ok((as_text(e, text)?, as_text(e, uri)?))
+                    })?;
+                    parts.extend([text, uri]);
+                }
+            }
+            parts.retain(|p| !p.trim().is_empty());
+            parts.dedup();
+            Ok(Some(parts.join(" ").chars().take(65536).collect()))
         })
+    }
+
+    pub fn animations_enabled(&self) -> bool {
+        self.call(|e, _| {
+            Ok(e.call_static_method(
+                "android/animation/ValueAnimator",
+                "areAnimatorsEnabled",
+                "()Z",
+                &[],
+            )?
+            .z()?)
+        })
+        .unwrap_or(true)
     }
 
     pub fn paste(&self) -> Result<String> {
@@ -131,31 +270,120 @@ impl Android {
     }
 
     #[cfg(feature = "github-updates")]
-    pub fn open_release(&self, version: &semver::Version) -> Result<()> {
+    pub fn read_update(&self, uri: &str) -> Result<File> {
         self.call(|e, a| {
-            let action = e.new_string("android.intent.action.VIEW")?;
-            let address = e.new_string(format!(
-                "https://github.com/faisaljs/Rustube/releases/tag/v{version}"
-            ))?;
-            let uri = e
+            let resolver = e
+                .call_method(
+                    a,
+                    "getContentResolver",
+                    "()Landroid/content/ContentResolver;",
+                    &[],
+                )?
+                .l()?;
+            let raw = e.new_string(uri)?;
+            let url = e
                 .call_static_method(
                     "android/net/Uri",
                     "parse",
                     "(Ljava/lang/String;)Landroid/net/Uri;",
-                    &[(&address).into()],
+                    &[(&raw).into()],
                 )?
                 .l()?;
-            let intent = e.new_object(
-                "android/content/Intent",
-                "(Ljava/lang/String;Landroid/net/Uri;)V",
-                &[(&action).into(), (&uri).into()],
-            )?;
-            e.call_method(
-                a,
-                "startActivity",
-                "(Landroid/content/Intent;)V",
-                &[(&intent).into()],
-            )?;
+            let mode = e.new_string("r")?;
+            let parcel = e
+                .call_method(
+                    resolver,
+                    "openFileDescriptor",
+                    "(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;",
+                    &[(&url).into(), (&mode).into()],
+                )?
+                .l()?;
+            let fd = e.call_method(parcel, "detachFd", "()I", &[])?.i()?;
+            ensure!(fd >= 0, "Cannot read the update");
+            // detachFd transfers ownership from the ParcelFileDescriptor.
+            Ok(unsafe { File::from_raw_fd(fd) })
+        })
+    }
+
+    #[cfg(feature = "github-updates")]
+    pub fn production(&self) -> bool {
+        self.call(|e, a| {
+            let package = e
+                .call_method(a, "getPackageName", "()Ljava/lang/String;", &[])?
+                .l()?;
+            Ok(string(e, package)? == "io.github.faisaljs.rustube")
+        })
+        .unwrap_or(false)
+    }
+
+    #[cfg(feature = "github-updates")]
+    pub fn verify_update(&self, path: &Path, version: &str) -> Result<()> {
+        use jni::objects::{JByteArray, JObjectArray};
+        self.call(|e, a| {
+            let pm = e
+                .call_method(
+                    a,
+                    "getPackageManager",
+                    "()Landroid/content/pm/PackageManager;",
+                    &[],
+                )?
+                .l()?;
+            let installed = e
+                .call_method(a, "getPackageName", "()Ljava/lang/String;", &[])?
+                .l()?;
+            let current = e
+                .call_method(
+                    &pm,
+                    "getPackageInfo",
+                    "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
+                    &[(&installed).into(), 0.into()],
+                )?
+                .l()?;
+            let path = e.new_string(path.to_string_lossy())?;
+            // GET_SIGNING_CERTIFICATES
+            let apk = e
+                .call_method(
+                    &pm,
+                    "getPackageArchiveInfo",
+                    "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
+                    &[(&path).into(), JValue::Int(0x08000000)],
+                )?
+                .l()?;
+            ensure!(!apk.is_null(), "Cannot inspect APK");
+            let pkg = e
+                .get_field(&apk, "packageName", "Ljava/lang/String;")?
+                .l()?;
+            let name = e
+                .get_field(&apk, "versionName", "Ljava/lang/String;")?
+                .l()?;
+            ensure!(
+                string(e, pkg)? == string(e, installed)?
+                    && string(e, name)? == version
+                    && e.call_method(&apk, "getLongVersionCode", "()J", &[])?.j()?
+                        > e.call_method(&current, "getLongVersionCode", "()J", &[])?
+                            .j()?,
+                "Unexpected app or version"
+            );
+            let signing = e
+                .get_field(&apk, "signingInfo", "Landroid/content/pm/SigningInfo;")?
+                .l()?;
+            let certs = JObjectArray::from(
+                e.call_method(
+                    signing,
+                    "getApkContentsSigners",
+                    "()[Landroid/content/pm/Signature;",
+                    &[],
+                )?
+                .l()?,
+            );
+            ensure!(e.get_array_length(&certs)? == 1, "Unexpected signer count");
+            let cert = e.get_object_array_element(&certs, 0)?;
+            let bytes = JByteArray::from(e.call_method(cert, "toByteArray", "()[B", &[])?.l()?);
+            ensure!(
+                crate::updates::sha256(&e.convert_byte_array(bytes)?)
+                    == include_str!("../release-cert.sha256").trim(),
+                "Wrong signing certificate"
+            );
             Ok(())
         })
     }

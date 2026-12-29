@@ -1,29 +1,31 @@
 # Rustube
 
-Rustube downloads public YouTube videos and Shorts on Android 10 and newer with OpenGL ES 3.0. The interface, YouTube extractor, queue and Android integration are written in Rust. FFmpeg joins video and audio tracks and converts audio to MP3.
+Rustube downloads public YouTube videos, Shorts and playlists on Android 10 and newer with OpenGL ES 3.0. The interface, YouTube extractor, queue and Android integration are written in Rust. FFmpeg joins video and audio tracks and converts audio to MP3.
 
 ## Download from YouTube
 
-1. Share a video or Short from YouTube to Rustube, or paste up to 50 links separated by spaces or newlines. Rustube recognizes links to the same video even when their timestamps or sharing parameters differ.
-2. Choose **Best** for the highest available resolution, **720p** for up to 720p, or **MP3** for audio. The choice applies to every video in the batch.
-3. Tap **Download**. Rustube processes one video at a time and downloads separate video and audio tracks in parallel when needed.
-4. Tap a file under **Downloads** to open it. Files are saved in **Downloads/Rustube**.
+1. Share a YouTube video, Short or playlist to Rustube, or tap **Paste**. A new share opens the Download screen even if Rustube is already running. You can paste up to 50 video links and one playlist together.
+2. For a playlist, tap **Preview playlist**. Review the titles and tap rows to change your selection. Use **Select none** to start with an empty selection. On a watch link that includes a list, choose **Choose from playlist** to see the list, or download just the linked video.
+3. Choose **Video** and pick Best, 1080p, 720p or 480p. Each resolution is an upper limit. **Audio** offers MP3 conversion and M4A when the original MP4 audio track is available. The choice applies to the whole batch.
+4. Tap **Download**. Rustube works through the queue one video at a time and downloads separate audio and video tracks in parallel. Keep the app open until it finishes. Files go to **Downloads/Rustube**.
 
-**Hold** lets the active transfer finish and pauses waiting jobs. Tap the **×** beside a job to cancel it or remove a waiting link. Tap the trash icon and confirm **Clear queue** to remove all waiting links. Keep Rustube open while downloading. If Android closes it, tap **Start** after relaunch. Interrupted files restart from the beginning. Pending URLs and recent file details are stored in private app storage.
+**Hold** lets the current download finish and pauses the waiting jobs. Tap **×** to cancel a job, or use the trash icon and confirm **Clear queue** to remove waiting items. After an interruption, tap **Start** to restart pending files from the beginning.
 
-## Manage downloads
+## Library and settings
 
-Use **All** to see the last 100 files or filter by **Videos** or **Audio**. The sort menu beside **Downloads** lets you order files by newest, name or largest first. Tap **…** beside a file to see its full name and share it through Android. **Hide from list** keeps the saved file on your device. You have eight seconds to tap **Undo**.
+**Library** shows up to 100 recent files. Search by filename, filter by media type or sort by name, size or date. Tap a file to open it. The **…** menu shows the full name and lets you share or hide the file. You have eight seconds to undo a hide.
+
+In **Settings**, choose the default format, resume interrupted queues automatically, skip previously saved links in the same format, disable history, clear your library or reduce motion. Held queues stay paused. Duplicate detection uses the source and format recorded for new downloads in the library. Hiding a file or clearing history keeps the file on your device.
 
 ## Link support
 
-Rustube accepts YouTube watch, Shorts, embed and youtu.be links, as well as individual video IDs. A watch link with a playlist saves only the selected video. Playlist downloads, ongoing live broadcasts, private videos and videos requiring sign-in are unsupported. Availability depends on the public streams YouTube returns. Only download material you have permission to save.
+Rustube accepts YouTube watch, Shorts, embed, youtu.be and public playlist links, as well as individual video IDs. Previews include up to 500 unique public videos. A partial preview is marked if the list is longer or a later page cannot load. Ongoing live broadcasts, private videos and content requiring sign-in are unsupported. Availability depends on the public streams YouTube returns. Only download material you have permission to save.
 
 ## Install and update
 
 The public package is `io.github.faisaljs.rustube`. It installs alongside the older `com.ytdl.rustube.preview` app. Each app has its own history and queue. Existing files remain in Downloads/Rustube.
 
-- **GitHub** — Download the universal APK or the build for your processor from [Releases](https://github.com/faisaljs/Rustube/releases). Tap **?** and **Check GitHub for updates** to check the latest stable release. When a newer version is available, tap the release button to open GitHub and choose the APK.
+- **GitHub** — Download the universal APK or the build for your processor from [Releases](https://github.com/faisaljs/Rustube/releases). From version 1.1.0, signed builds automatically check GitHub daily while Rustube is open and download a newer stable universal APK over the current network. Rustube verifies the file digest, package name, version and release certificate before opening Android’s installer when idle. Android may ask you to allow installs from Rustube and confirm the update. If you postpone installation, use **Install Rustube** in the app. Turn off **Automatic updates** in Settings to opt out.
 - **F-Droid** — The F-Droid build relies on the F-Droid client for updates. The listing is pending submission. F-Droid signs its own build. Android requires a matching signer for an in-place update, so use the same channel for subsequent installs.
 
 Read the [privacy notice](PRIVACY.md) and [third-party licenses](THIRD_PARTY.md). Rustube is an independent project and is not affiliated with YouTube or Google.

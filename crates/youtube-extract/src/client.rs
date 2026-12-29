@@ -113,11 +113,7 @@ pub async fn player_request(http: &reqwest::Client, video_id: &str) -> Result<Va
     Ok(player)
 }
 
-pub fn extract_video_id(input: &str) -> Result<String> {
-    let input = input.trim();
-    if is_valid_id(input) {
-        return Ok(input.to_owned());
-    }
+fn youtube_url(input: &str) -> Result<reqwest::Url> {
     let invalid = || ExtractError::InvalidUrl("Use a YouTube video or Shorts link.".into());
     if input.len() > 8192 || input.contains(char::is_whitespace) {
         return Err(invalid());
@@ -135,32 +131,48 @@ pub fn extract_video_id(input: &str) -> Result<String> {
     {
         return Err(invalid());
     }
-    let host = url.host_str().ok_or_else(invalid)?;
+    if !matches!(
+        url.host_str(),
+        Some(
+            "youtu.be"
+                | "www.youtu.be"
+                | "youtube.com"
+                | "www.youtube.com"
+                | "m.youtube.com"
+                | "music.youtube.com"
+                | "youtube-nocookie.com"
+                | "www.youtube-nocookie.com"
+        )
+    ) {
+        return Err(invalid());
+    }
+    Ok(url)
+}
+
+pub fn extract_video_id(input: &str) -> Result<String> {
+    let input = input.trim();
+    if is_valid_id(input) {
+        return Ok(input.to_owned());
+    }
+    video_id(&youtube_url(input)?)
+        .ok_or_else(|| ExtractError::InvalidUrl("Use a YouTube video or Shorts link.".into()))
+}
+
+fn video_id(url: &reqwest::Url) -> Option<String> {
     let path = url.path().trim_end_matches('/');
-    let id = match host {
+    let id = match url.host_str()? {
         "youtu.be" | "www.youtu.be" => path.strip_prefix('/'),
-        "youtube.com"
-        | "www.youtube.com"
-        | "m.youtube.com"
-        | "music.youtube.com"
-        | "youtube-nocookie.com"
-        | "www.youtube-nocookie.com" => {
-            if path == "/watch" {
-                return url
-                    .query_pairs()
-                    .find(|(key, value)| key == "v" && is_valid_id(value))
-                    .map(|(_, id)| id.into_owned())
-                    .ok_or_else(invalid);
-            }
-            ["/shorts/", "/embed/", "/live/", "/v/"]
-                .into_iter()
-                .find_map(|prefix| path.strip_prefix(prefix))
+        _ if path == "/watch" => {
+            return url
+                .query_pairs()
+                .find(|(key, value)| key == "v" && is_valid_id(value))
+                .map(|(_, id)| id.into_owned());
         }
-        _ => None,
+        _ => ["/shorts/", "/embed/", "/live/", "/v/"]
+            .into_iter()
+            .find_map(|prefix| path.strip_prefix(prefix)),
     };
-    id.filter(|id| is_valid_id(id))
-        .map(str::to_owned)
-        .ok_or_else(invalid)
+    id.filter(|id| is_valid_id(id)).map(str::to_owned)
 }
 
 pub fn canonical_link(input: &str) -> Result<String> {
@@ -170,6 +182,8 @@ pub fn canonical_link(input: &str) -> Result<String> {
 #[derive(Default)]
 pub struct VideoLinks {
     pub links: Vec<String>,
+    pub playlist: Option<String>,
+    pub explicit_playlist: bool,
     pub skipped: bool,
 }
 
@@ -189,21 +203,50 @@ impl VideoLinks {
             if !raw.contains('/') {
                 continue;
             }
-            match canonical_link(raw) {
-                Ok(link) if result.links.contains(&link) => (),
-                Ok(link) if result.links.len() < 50 => result.links.push(link),
-                Ok(_) => {
+            let Ok(url) = youtube_url(&raw.replace("&amp;", "&")) else {
+                result.skipped = true;
+                continue;
+            };
+            let video = video_id(&url);
+            let explicit = video.is_none()
+                && matches!(
+                    url.path().trim_end_matches('/'),
+                    "/playlist" | "/embed/videoseries" | "/watch"
+                )
+                && !matches!(url.host_str(), Some("youtu.be" | "www.youtu.be"));
+            if (explicit || video.is_some())
+                && let Some((_, id)) = url
+                    .query_pairs()
+                    .find(|(key, id)| key == "list" && crate::playlist::valid_id(id))
+            {
+                if result.playlist.as_deref().is_some_and(|prev| prev != id) {
                     result.skipped = true;
-                    break;
+                } else {
+                    result.playlist = Some(id.into_owned());
+                    result.explicit_playlist |= explicit;
                 }
-                Err(_) => result.skipped = true,
+                if explicit {
+                    continue;
+                }
+            }
+            let Some(id) = video else {
+                result.skipped = true;
+                continue;
+            };
+            let link = format!("https://youtu.be/{id}");
+            if !result.links.contains(&link) {
+                if result.links.len() == 50 {
+                    result.skipped = true;
+                } else {
+                    result.links.push(link);
+                }
             }
         }
         result
     }
 }
 
-fn is_valid_id(s: &str) -> bool {
+pub(crate) fn is_valid_id(s: &str) -> bool {
     s.len() == 11
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')

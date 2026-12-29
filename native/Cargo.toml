@@ -7,7 +7,7 @@ license.workspace = true
 
 [features]
 default = ["github-updates"]
-github-updates = ["dep:semver"]
+github-updates = ["dep:semver", "dep:aws-lc-rs"]
 
 [lib]
 crate-type = ["cdylib"]
@@ -20,6 +20,7 @@ anyhow = "1"
 youtube-extract = { path = "../crates/youtube-extract" }
 tokio.workspace = true
 reqwest.workspace = true
+aws-lc-rs = { version = "1", optional = true, default-features = false, features = ["non-fips"] }
 semver = { version = "1", optional = true }
 serde.workspace = true
 serde_json.workspace = true

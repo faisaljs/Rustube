@@ -117,7 +117,11 @@ pub enum Icon {
     Link,
     Copy,
     Close,
-    Help,
+    Settings,
+    Search,
+    List,
+    Next,
+    Chevron,
     Download,
     Film,
     Image,
@@ -193,21 +197,25 @@ pub fn icon(p: &Painter, c: Pos2, s: f32, glyph: Icon, fg: Color32) {
                 (5., 15.),
             ]);
         }
-        Icon::Help => {
-            circle(12., 12., 9.5);
-            line(&[
-                (9., 9.),
-                (9.7, 7.6),
-                (11., 7.),
-                (13., 7.),
-                (14.7, 8.),
-                (15., 9.5),
-                (14.4, 11.),
-                (12., 12.6),
-                (12., 13.5),
-            ]);
-            dot(12., 17., 1.15);
+        Icon::Settings => {
+            for (y, x) in [(5., 8.), (12., 16.), (19., 10.)] {
+                line(&[(2., y), (x - 2.5, y)]);
+                line(&[(x + 2.5, y), (22., y)]);
+                circle(x, y, 2.5);
+            }
         }
+        Icon::Search => {
+            circle(10., 10., 7.);
+            line(&[(15., 15.), (21., 21.)]);
+        }
+        Icon::List => {
+            for y in [5., 12., 19.] {
+                dot(3., y, 1.2);
+                line(&[(8., y), (21., y)]);
+            }
+        }
+        Icon::Next => line(&[(9., 5.), (16., 12.), (9., 19.)]),
+        Icon::Chevron => line(&[(5., 9.), (12., 16.), (19., 9.)]),
         Icon::Close => {
             line(&[(6., 6.), (18., 18.)]);
             line(&[(6., 18.), (18., 6.)]);
@@ -287,6 +295,13 @@ pub fn button(
     let res = tap(ui, r, name, name, None);
     let p = ui.painter();
     let main = fill == MINT;
+    let pressed = tween(
+        ui,
+        res.id.with("pressed"),
+        res.is_pointer_button_down_on() as u8 as f32,
+        0.09,
+    );
+    let r = r.shrink(1.4 * pressed);
     let font = if main { bold(16.) } else { medium(14.) };
     let galley = p.layout_no_wrap(name.to_owned(), font, fg);
     let extra = if glyph.is_some() {
@@ -298,11 +313,7 @@ pub fn button(
     p.rect_filled(
         r,
         if main { 15 } else { 11 },
-        if res.is_pointer_button_down_on() {
-            fill.gamma_multiply(0.72)
-        } else {
-            fill
-        },
+        fill.gamma_multiply(1. - 0.23 * pressed),
     );
     if let Some(g) = glyph {
         icon(
@@ -341,4 +352,45 @@ pub fn fade(p: &Painter, r: Rect, start: Color32, end: Color32, vertical: bool) 
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     p.add(Shape::mesh(mesh));
+}
+
+pub fn tween(ui: &Ui, id: Id, target: f32, seconds: f32) -> f32 {
+    ui.ctx().animate_value_with_time(
+        id,
+        target,
+        if ui.style().animation_time == 0. {
+            0.
+        } else {
+            seconds
+        },
+    )
+}
+
+pub fn toggle(ui: &mut Ui, name: &str, detail: &str, value: &mut bool) {
+    let width = ui.available_width();
+    let subtitle = ui
+        .painter()
+        .layout(detail.to_owned(), body(13.), MUTED, (width - 62.).max(1.));
+    let r = row(ui, (subtitle.size().y + 45.).max(64.));
+    let res = tap(ui, r, name, name, Some(*value));
+    if res.clicked() {
+        *value = !*value;
+    }
+    let t = tween(ui, res.id.with("switch"), *value as u8 as f32, 0.15);
+    let p = ui.painter();
+    text(
+        p,
+        Rect::from_min_size(r.min + vec2(0., 8.), vec2(width - 60., 22.)),
+        name,
+        medium(16.),
+        WHITE,
+    );
+    p.galley(r.min + vec2(0., 33.), subtitle, MUTED);
+    let track = Rect::from_center_size(r.right_center() - vec2(23., 0.), vec2(44., 26.));
+    p.rect_filled(track, 13, if *value { MINT } else { BORDER });
+    p.circle_filled(
+        track.left_center() + vec2(13. + 18. * t, 0.),
+        9.,
+        if *value { INK } else { WHITE },
+    );
 }

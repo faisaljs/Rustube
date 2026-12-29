@@ -42,7 +42,12 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml)
 out="$PWD/target/$mode"
 mkdir -p "$out/assets"
 "$tools/aapt2" compile --dir res -o "$out/icons.zip"
-"$tools/aapt2" link -o "$out/base.apk" --manifest AndroidManifest.xml "${identity[@]}" -I "$ANDROID_HOME/platforms/android-36/android.jar" "$out/icons.zip"
+manifest=AndroidManifest.xml
+if [[ "$mode" == release ]]; then
+    manifest="$out/AndroidManifest.xml"
+    sed '/android.permission.INTERNET/a\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' AndroidManifest.xml > "$manifest"
+fi
+"$tools/aapt2" link -o "$out/base.apk" --manifest "$manifest" "${identity[@]}" -I "$ANDROID_HOME/platforms/android-36/android.jar" "$out/icons.zip"
 cp ../LICENSE "$out/assets/Rustube-LICENSE.txt"
 cp ../THIRD_PARTY.md "$out/assets/"
 python3 licenses.py "${features[@]}" > "$out/assets/Rust-dependencies.txt"

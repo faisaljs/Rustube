@@ -2,17 +2,22 @@ use super::*;
 use eframe::egui::{self, *};
 mod design;
 mod files;
+mod playlist;
+mod screens;
 pub use design::fonts;
 use design::*;
 use files::{FileList, Filter};
+use screens::{Screen, formats};
 use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct View {
     art: Option<TextureHandle>,
-    help: bool,
-    #[cfg(feature = "github-updates")]
-    updates: updates::Check,
+    screen: Screen,
+    entered: Option<Instant>,
+    scroll_top: bool,
+    confirm_history: bool,
+    expanded: bool,
     confirm_clear: bool,
     files: FileList,
     success: Option<Instant>,
@@ -25,7 +30,7 @@ impl View {
 }
 impl Rustube {
     fn header(&mut self, ui: &mut Ui, full: Rect, compact: bool) {
-        let r = row(ui, if compact { 92. } else { 144. });
+        let r = row(ui, if compact { 68. } else { 104. });
         let p = ui.painter();
         if self.view.art.is_none()
             && let Ok(img) = image::load_from_memory(include_bytes!("../flight.png"))
@@ -50,7 +55,7 @@ impl Rustube {
             } else {
                 (full.width() * 1.13).clamp(335., 550.)
             };
-            let center = pos2(r.right() - r.width() * 0.21, r.top() + r.height() * 0.71);
+            let center = pos2(r.right() - r.width() * 0.21, r.top() + r.height() * 0.72);
             let image = Rect::from_center_size(center, vec2(w, w * 304. / 720.));
             let paint = p.with_clip_rect(canvas.intersect(ui.clip_rect()));
             paint.image(
@@ -98,7 +103,7 @@ impl Rustube {
                 );
             }
         }
-        let y = r.top() + if compact { 55. } else { 72. };
+        let y = r.top() + if compact { 32. } else { 42. };
         let mark = Rect::from_center_size(pos2(r.left() + 17., y), vec2(34., 34.));
         p.rect_filled(mark, 10, MINT);
         let pt = |x, y| mark.min + vec2(x, y);
@@ -128,106 +133,130 @@ impl Rustube {
             );
         }
     }
-    fn about(&mut self, ui: &mut Ui) {
-        ui.add_space(12.);
-        label(
-            ui,
-            concat!("Rustube ", env!("CARGO_PKG_VERSION"), " · MIT"),
-            14.,
-            WHITE,
-        );
-        label(ui, "Uses FFmpeg and LAME under the LGPL.", 13., MUTED);
-        ui.add_space(8.);
-        #[cfg(not(feature = "github-updates"))]
-        label(ui, "Use F-Droid to check for updates.", 14., MINT);
-        #[cfg(feature = "github-updates")]
-        {
-            use updates::Check;
-            let check = &mut self.view.updates;
-            check.poll();
-            match check {
-                Check::Pending(_) => label(ui, "Checking GitHub…", 14., MUTED),
-                Check::Ready(version) => {
-                    let r = row(ui, 48.);
-                    if button(
-                        ui,
-                        r,
-                        &format!("View {version} on GitHub"),
-                        None,
-                        SELECTED,
-                        MINT,
-                    ) && self.android.open_release(version).is_err()
-                    {
-                        *check = Check::Message("Couldn’t open the release. Check your browser.");
-                    }
-                }
-                Check::Idle | Check::Message(_) => {
-                    if let Check::Message(status) = check {
-                        label(ui, *status, 14., WHITE);
-                        ui.add_space(8.);
-                    }
-                    let r = row(ui, 48.);
-                    if button(ui, r, "Check GitHub for updates", None, SELECTED, MINT) {
-                        check.start(ui.ctx().clone());
-                    }
-                }
-            }
-        }
-    }
     fn form(&mut self, ui: &mut Ui) {
         panel().show(ui, |ui| self.form_contents(ui));
     }
     fn form_contents(&mut self, ui: &mut Ui) {
         ui.set_min_width(ui.available_width());
         let title = row(ui, 32.);
-        let heading = match self.videos.links.len() {
-            0 => "New download".into(),
-            1 => "YouTube video".into(),
-            count => format!("{count} videos"),
+        let heading = if self.videos.explicit_playlist || !matches!(self.preview, Preview::Idle) {
+            "YouTube playlist".into()
+        } else {
+            match self.videos.links.len() {
+                0 => "New download".into(),
+                1 => "YouTube video".into(),
+                count => format!("{count} videos"),
+            }
         };
-        text(
-            ui.painter(),
-            part(title, 0., title.width() - 42.),
-            &heading,
-            bold(20.),
-            WHITE,
-        );
-        if symbol(
-            ui,
-            Rect::from_center_size(title.right_center() - vec2(10., 0.), vec2(48., 48.)),
-            "Help and updates",
-            if self.view.help {
-                Icon::Close
-            } else {
-                Icon::Help
-            },
-            MUTED,
-        ) {
-            self.view.help = !self.view.help;
+        text(ui.painter(), title, &heading, bold(20.), WHITE);
+        if matches!(self.preview, Preview::Ready(..)) {
+            let close =
+                Rect::from_center_size(title.right_center() - vec2(14., 0.), vec2(48., 48.));
+            if symbol(ui, close, "Close playlist", Icon::Close, MUTED) {
+                self.preview = Preview::Idle;
+                self.notice.clear();
+            }
+        } else {
+            self.link_field(ui);
         }
-        if self.view.help {
-            ui.add_space(10.);
+        self.playlist_controls(ui);
+        ui.add_space(12.);
+        if self.videos.skipped && (!self.videos.links.is_empty() || self.videos.playlist.is_some())
+        {
             label(
                 ui,
-                "Share a video or Short from YouTube, or paste up to 50 links. Best saves the highest available resolution. Choose 720p to limit quality or MP3 for audio.",
-                14.,
-                WHITE,
-            );
-            ui.add_space(8.);
-            label(
-                ui,
-                "Keep Rustube open while downloading. Interrupted jobs restart from the beginning.",
-                14.,
+                "Some links were skipped. Paste up to 50 videos and one playlist.",
+                13.,
                 MUTED,
             );
-            self.about(ui);
+            ui.add_space(12.);
         }
+        let before = self.mode;
+        formats(ui, &mut self.mode);
+        if before != self.mode {
+            self.notice.clear();
+        }
+        ui.add_space(16.);
+        let cta = row(ui, 54.);
+        let preview = self.videos.explicit_playlist && matches!(self.preview, Preview::Idle);
+        let loading = matches!(self.preview, Preview::Loading(_));
+        let n = match self.preview {
+            Preview::Ready(_, ref selected) => selected.iter().filter(|on| **on).count(),
+            _ => self.videos.links.len(),
+        };
+        let disabled = loading || (matches!(self.preview, Preview::Ready(..)) && n == 0);
+        let name = if preview {
+            "Preview playlist".into()
+        } else if loading {
+            "Loading…".into()
+        } else if disabled {
+            "Select videos".into()
+        } else if self.current.is_some() || self.paused {
+            if n > 1 {
+                format!("Add {n} to queue")
+            } else {
+                "Add to queue".into()
+            }
+        } else if n > 1 {
+            format!("Download {n} videos")
+        } else if matches!(self.mode, Mode::Audio | Mode::M4a) {
+            format!("Download {}", self.mode.label())
+        } else {
+            "Download video".into()
+        };
+        if disabled {
+            ui.painter().rect_filled(cta, 15, BORDER);
+            ui.painter().text(
+                cta.center(),
+                Align2::CENTER_CENTER,
+                name,
+                medium(16.),
+                MUTED,
+            );
+        } else if button(
+            ui,
+            cta,
+            &name,
+            Some(if preview { Icon::List } else { Icon::Download }),
+            MINT,
+            INK,
+        ) {
+            self.view.success = None;
+            if preview {
+                self.load_playlist(ui.ctx());
+            } else {
+                self.enqueue();
+            }
+        }
+        if !self.notice.is_empty() {
+            ui.add_space(12.);
+            let r = row(ui, 48.);
+            let note = part(r, 0., r.width() - 48.);
+            let message = ui
+                .painter()
+                .layout(self.notice.clone(), body(14.), CORAL, note.width());
+            let extra = message.size().y - note.height();
+            ui.painter()
+                .galley(note.min - vec2(0., extra.min(0.) * 0.5), message, CORAL);
+            if symbol(
+                ui,
+                part(r, r.width() - 48., 48.),
+                "Dismiss",
+                Icon::Close,
+                MUTED,
+            ) {
+                self.notice.clear();
+            }
+            ui.add_space(extra.max(0.));
+        }
+    }
+    fn link_field(&mut self, ui: &mut Ui) {
         ui.add_space(12.);
         let field = row(ui, 54.);
         let empty = self.input.is_empty();
         let action = if empty { 84. } else { 48. };
         let edit = part(field, 38., field.width() - action - 44.);
-        let id = ui.scope_id().with("video");
+        let id = Id::unique("link-input");
         let focused = ui.memory(|m| m.has_focus(id));
         let p = ui.painter();
         p.rect_filled(field, 14, FIELD);
@@ -248,7 +277,11 @@ impl Rustube {
             edit,
             TextEdit::singleline(&mut self.input)
                 .id(id)
-                .hint_text(RichText::new("YouTube link").font(body(15.)).color(MUTED))
+                .hint_text(
+                    RichText::new("Video or playlist")
+                        .font(body(15.))
+                        .color(MUTED),
+                )
                 .frame(egui::Frame::NONE)
                 .font(body(15.))
                 .text_color(WHITE)
@@ -256,6 +289,7 @@ impl Rustube {
                 .char_limit(65536),
         );
         if response.changed() {
+            self.preview = Preview::Idle;
             self.videos = VideoLinks::parse(&self.input);
             self.notice.clear();
         }
@@ -285,120 +319,10 @@ impl Rustube {
                 self.import_links(&self.android.paste().unwrap_or_default());
             }
         } else if symbol(ui, end, "Clear links", Icon::Close, MUTED) {
+            self.preview = Preview::Idle;
             self.input.clear();
             self.videos = VideoLinks::default();
             self.notice.clear();
-        }
-        ui.add_space(12.);
-        if self.videos.skipped && !self.videos.links.is_empty() {
-            label(
-                ui,
-                "Skipped unsupported links or videos beyond the first 50.",
-                14.,
-                MUTED,
-            );
-            ui.add_space(12.);
-        }
-        let modes = row(ui, 50.);
-        let options = [Mode::Best, Mode::Hd, Mode::Audio];
-        let w = (modes.width() - 8. * (options.len() - 1) as f32) / options.len() as f32;
-        for (i, &mode) in options.iter().enumerate() {
-            let r = part(modes, i as f32 * (w + 8.), w);
-            let (name, glyph) = match mode {
-                Mode::Best => ("Best", Icon::Film),
-                Mode::Hd => ("720p", Icon::Film),
-                Mode::Audio => ("MP3", Icon::Music),
-            };
-            let selected = mode == self.mode;
-            let res = tap(ui, r, ("format", i), name, Some(selected));
-            let p = ui.painter();
-            let fg = if selected { MINT } else { MUTED };
-            p.rect_filled(
-                r,
-                13,
-                if res.is_pointer_button_down_on() {
-                    BORDER
-                } else if selected {
-                    SELECTED
-                } else {
-                    FIELD
-                },
-            );
-            p.rect_stroke(
-                r,
-                13,
-                Stroke::new(1., if selected { MINT } else { BORDER }),
-                StrokeKind::Inside,
-            );
-            let show_icon = w >= 85. || selected;
-            let font = medium(if w >= 80. { 15. } else { 13. });
-            let g = p.layout_no_wrap(name.to_owned(), font, fg);
-            let extra = if show_icon { 24. } else { 0. };
-            let x = r.center().x - (g.size().x + extra) * 0.5;
-            if show_icon {
-                icon(
-                    p,
-                    pos2(x + 8., r.center().y),
-                    18.,
-                    if selected && w < 110. {
-                        Icon::Check
-                    } else {
-                        glyph
-                    },
-                    fg,
-                );
-            }
-            p.galley(pos2(x + extra, r.center().y - g.size().y * 0.5), g, fg);
-            if res.clicked() {
-                self.mode = mode;
-                self.notice.clear();
-            }
-        }
-        ui.add_space(16.);
-        let cta = row(ui, 54.);
-        let name = if self.current.is_some() || self.paused {
-            "Add to queue".into()
-        } else if self.videos.links.len() > 1 {
-            format!("Download {} videos", self.videos.links.len())
-        } else {
-            "Download".into()
-        };
-        if button(ui, cta, &name, Some(Icon::Download), MINT, INK) {
-            self.view.success = None;
-            self.enqueue();
-        }
-        if !self.notice.is_empty() {
-            ui.add_space(12.);
-            let r = row(ui, 48.);
-            let retry = !self.videos.links.is_empty() && self.current.is_none() && !self.paused;
-            let note = part(r, 0., r.width() - if retry { 76. } else { 44. });
-            let message = ui
-                .painter()
-                .layout(self.notice.clone(), body(14.), CORAL, note.width());
-            let extra = message.size().y - note.height();
-            ui.painter()
-                .galley(note.min - vec2(0., extra.min(0.) * 0.5), message, CORAL);
-            if retry {
-                if button(
-                    ui,
-                    part(r, r.width() - 70., 70.),
-                    "Retry",
-                    None,
-                    FIELD,
-                    WHITE,
-                ) {
-                    self.enqueue();
-                }
-            } else if symbol(
-                ui,
-                part(r, r.width() - 48., 48.),
-                "Dismiss",
-                Icon::Close,
-                CORAL,
-            ) {
-                self.notice.clear();
-            }
-            ui.add_space(extra.max(0.));
         }
     }
     fn queue(&mut self, ui: &mut Ui) {
@@ -443,14 +367,7 @@ impl Rustube {
                     self.queue_changed = true;
                 }
                 let bar = row(ui, 6.);
-                ui.painter().rect_filled(bar, 3, BORDER);
-                if job.fraction > 0. {
-                    ui.painter().rect_filled(
-                        part(bar, 0., bar.width() * job.fraction.clamp(0., 1.)),
-                        3,
-                        MINT,
-                    );
-                }
+                progress(ui, bar, job.fraction, Id::unique(("progress", &job.link)));
                 ui.add_space(10.);
                 label(ui, &job.stage, 14., MUTED);
             }
@@ -478,6 +395,7 @@ impl Rustube {
                 MINT,
             ) {
                 self.paused = !self.paused;
+                self.queue_changed = true;
                 self.start();
             }
             if symbol(
@@ -513,8 +431,12 @@ impl Rustube {
                 );
             }
             let mut remove = None;
-            for (i, (link, mode)) in self.queue.iter().enumerate() {
+            let limit = if self.view.expanded { usize::MAX } else { 3 };
+            for (i, (link, mode)) in self.queue.iter().take(limit).enumerate() {
                 let r = row(ui, 58.);
+                if !ui.is_rect_visible(r) {
+                    continue;
+                }
                 let width = r.width() - 48.;
                 text(
                     ui.painter(),
@@ -545,6 +467,23 @@ impl Rustube {
                     remove = Some(i);
                 }
             }
+            if self.queue.len() > 3 {
+                let r = row(ui, 48.);
+                if button(
+                    ui,
+                    r,
+                    if self.view.expanded {
+                        "Show less"
+                    } else {
+                        "Show all waiting"
+                    },
+                    Some(Icon::Chevron),
+                    FIELD,
+                    MUTED,
+                ) {
+                    self.view.expanded = !self.view.expanded;
+                }
+            }
             if let Some(i) = remove {
                 self.queue.remove(i);
                 self.queue_changed = true;
@@ -556,31 +495,119 @@ impl Rustube {
         });
     }
 }
+fn progress(ui: &Ui, bar: Rect, fraction: f32, id: Id) {
+    let p = ui.painter();
+    p.rect_filled(bar, 3, BORDER);
+    if fraction > 0. {
+        let value = tween(ui, id, fraction.clamp(0., 1.), 0.17);
+        p.rect_filled(part(bar, 0., bar.width() * value), 3, MINT);
+    } else if ui.style().animation_time > 0. && ui.is_rect_visible(bar) {
+        let t = ui.input(|i| i.time as f32);
+        let position = 0.5 - 0.5 * (t * 4.).cos();
+        p.rect_filled(
+            part(bar, position * bar.width() * 0.72, bar.width() * 0.28),
+            3,
+            MINT,
+        );
+        ui.ctx().request_repaint();
+    }
+}
+
 impl eframe::App for Rustube {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.receive_share();
+        self.poll_playlist();
         self.update();
+        if self.current.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(140));
+        }
+        let saved_settings = self.settings.clone();
+        #[cfg(feature = "github-updates")]
+        self.updater.tick(
+            ui.ctx(),
+            &self.android,
+            self.settings.auto_update,
+            self.current.is_none()
+                && self.input.is_empty()
+                && self.queue.is_empty()
+                && ui.input(|i| i.focused),
+        );
+        if ui.input(|i| i.key_pressed(Key::Escape)) && self.view.screen != Screen::Download {
+            self.view.show_download();
+        }
         ui.painter().rect_filled(ui.max_rect(), 0, BG);
         ui.visuals_mut().override_text_color = Some(WHITE);
         ui.visuals_mut().selection.bg_fill = SELECTED;
         ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let motion = !self.settings.reduce_motion && self.system_motion;
+        ui.style_mut().animation_time = if motion { 0.16 } else { 0. };
         let full = ui.max_rect();
         let margin = ((full.width() - 530.) / 2.).max(if full.width() < 338. { 12. } else { 18. });
+        let compact = full.height() < 510.;
+        if !compact || !ui.ctx().egui_wants_keyboard_input() {
+            self.view.navigation(
+                ui,
+                margin,
+                self.queue.len() + usize::from(self.current.is_some()),
+            );
+        }
         self.feedback(ui, margin);
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let mut area = ui.max_rect();
-                area.min.x += margin;
-                area.max.x -= margin;
-                ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-                    ui.set_min_width(ui.available_width());
-                    self.header(ui, full, full.height() < 510.);
-                    self.form(ui);
-                    self.queue(ui);
-                    self.files(ui);
-                    ui.add_space(52.);
-                });
+        let screen = self.view.screen;
+        let mut scroll = ScrollArea::vertical()
+            .id_salt(screen)
+            .auto_shrink([false, false]);
+        if std::mem::take(&mut self.view.scroll_top) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        // Keep scrolling content clear of Android's transparent status bar.
+        ui.add_space(26.);
+        scroll.show(ui, |ui| {
+            let mut area = ui.max_rect();
+            area.min.x += margin;
+            area.max.x -= margin;
+            ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+                ui.set_min_width(ui.available_width());
+                if let Some(start) = self.view.entered
+                    && motion
+                {
+                    let t = (start.elapsed().as_secs_f32() / 0.20).min(1.);
+                    let remaining = (1. - t).powi(3);
+                    ui.multiply_opacity(1. - 0.6 * remaining);
+                    ui.add_space(10. * remaining);
+                    if t < 1. {
+                        ui.ctx().request_repaint();
+                    } else {
+                        self.view.entered = None;
+                    }
+                }
+                match screen {
+                    Screen::Download => {
+                        self.header(
+                            ui,
+                            full,
+                            compact || matches!(self.preview, Preview::Ready(..)),
+                        );
+                        #[cfg(feature = "github-updates")]
+                        self.update_banner(ui);
+                        self.form(ui);
+                        self.queue(ui);
+                        self.files(ui, true);
+                    }
+                    Screen::Library => {
+                        ui.add_space(10.);
+                        self.files(ui, false);
+                    }
+                    Screen::Settings => {
+                        ui.add_space(18.);
+                        self.settings_page(ui);
+                    }
+                }
+                ui.add_space(28.);
             });
+        });
         self.persist_queue();
+        if self.settings != saved_settings && self.settings.save(&self.android).is_err() {
+            self.notice = "Couldn’t save your settings.".into();
+        }
     }
 }

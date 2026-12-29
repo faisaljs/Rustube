@@ -2232,9 +2232,10 @@ dependencies = [
 
 [[package]]
 name = "rustube"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "eframe",
  "epaint",
  "image",
@@ -3235,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-extract"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "reqwest",
  "rustls",

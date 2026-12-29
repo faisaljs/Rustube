@@ -41,6 +41,7 @@ pub(super) struct FileList {
     pub(super) filter: Filter,
     order: Order,
     sorting: bool,
+    search: String,
     details: Option<String>,
     reveal: bool,
     error: Option<String>,
@@ -134,8 +135,8 @@ impl FileList {
         let name = p.text(
             head.left_center(),
             Align2::LEFT_CENTER,
-            "Downloads",
-            bold(21.),
+            "Library",
+            bold(28.),
             WHITE,
         );
         let badge =
@@ -192,6 +193,43 @@ impl FileList {
                 }
             }
         }
+        ui.add_space(12.);
+        let field = row(ui, 52.);
+        ui.painter().rect_filled(field, 14, SURFACE);
+        icon(
+            ui.painter(),
+            field.left_center() + vec2(20., 0.),
+            20.,
+            Icon::Search,
+            MUTED,
+        );
+        ui.place(
+            part(field, 40., field.width() - 90.),
+            TextEdit::singleline(&mut self.search)
+                .id(Id::unique("filter-downloads"))
+                .hint_text(
+                    RichText::new("Search downloads")
+                        .font(body(15.))
+                        .color(MUTED),
+                )
+                .font(body(15.))
+                .text_color(WHITE)
+                .align(Align2::LEFT_CENTER)
+                .char_limit(128)
+                .frame(egui::Frame::NONE),
+        );
+        if !self.search.is_empty()
+            && symbol(
+                ui,
+                part(field, field.width() - 48., 48.),
+                "Clear search",
+                Icon::Close,
+                MUTED,
+            )
+        {
+            self.search.clear();
+        }
+        ui.add_space(6.);
         let tabs = row(ui, 48.);
         let p = ui.painter();
         p.hline(tabs.x_range(), tabs.bottom(), Stroke::new(1., BORDER));
@@ -201,6 +239,19 @@ impl FileList {
             (Filter::Audio, "Audio"),
         ];
         let w = tabs.width() / options.len() as f32;
+        let index = options
+            .iter()
+            .position(|x| x.0 == self.filter)
+            .unwrap_or_default();
+        let slide = tween(ui, Id::unique("library-tabs"), index as f32, 0.18);
+        p.rect_filled(
+            Rect::from_center_size(
+                tabs.left_bottom() + vec2(w * (0.5 + slide), 0.),
+                vec2(54., 3.),
+            ),
+            2,
+            MINT,
+        );
         for (i, (filter, name)) in options.into_iter().enumerate() {
             let r = part(tabs, i as f32 * w, w);
             let active = filter == self.filter;
@@ -208,20 +259,13 @@ impl FileList {
             if response.is_pointer_button_down_on() {
                 p.rect_filled(r.shrink(4.), 12, SURFACE);
             }
-            let title = p.text(
+            p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
                 name,
                 medium(14.),
                 if active { MINT } else { MUTED },
             );
-            if active {
-                p.rect_filled(
-                    Rect::from_center_size(r.center_bottom(), vec2(title.width() + 20., 3.)),
-                    2,
-                    MINT,
-                );
-            }
             if response.clicked() {
                 self.details = None;
                 self.error = None;
@@ -300,22 +344,81 @@ impl Rustube {
             });
     }
 
-    pub(super) fn files(&mut self, ui: &mut Ui) {
+    pub(super) fn files(&mut self, ui: &mut Ui, recent: bool) {
         ui.add_space(16.);
+        if recent {
+            let r = row(ui, 48.);
+            text(
+                ui.painter(),
+                part(r, 0., r.width() - 92.),
+                "Recent",
+                bold(20.),
+                WHITE,
+            );
+            if !self.history.is_empty()
+                && button(
+                    ui,
+                    part(r, r.width() - 92., 92.),
+                    "View all",
+                    Some(Icon::Next),
+                    BG,
+                    MINT,
+                )
+            {
+                self.view.navigate(Screen::Library);
+            }
+        }
         let f = &mut self.view.files;
-        f.controls(ui, self.history.len());
+        if !recent {
+            f.controls(ui, self.history.len());
+        }
+        let query = if recent {
+            String::new()
+        } else {
+            f.search.trim().to_lowercase()
+        };
         let mut list: Vec<_> = self
             .history
             .iter()
             .enumerate()
-            .filter(|(_, item)| f.filter == Filter::All || Filter::of(item) == f.filter)
+            .filter(|(_, item)| recent || f.filter == Filter::All || Filter::of(item) == f.filter)
+            .filter(|(_, item)| query.is_empty() || item.title.to_lowercase().contains(&query))
+            .take(if recent { 3 } else { 100 })
             .collect();
-        match f.order {
+        match if recent { Order::Newest } else { f.order } {
             Order::Newest => (),
             Order::Name => list.sort_by_cached_key(|(_, item)| item.title.to_lowercase()),
             Order::Size => list.sort_by_key(|(_, item)| std::cmp::Reverse(item.bytes)),
         }
         if list.is_empty() {
+            if recent {
+                let r = row(ui, 86.);
+                let p = ui.painter();
+                p.rect_stroke(r, 17, Stroke::new(1., BORDER), StrokeKind::Inside);
+                let c = r.left_center() + vec2(36., 0.);
+                p.circle_filled(c, 22., SELECTED);
+                icon(p, c, 22., Icon::Folder, MINT);
+                let words = part(r, 72., r.width() - 80.);
+                text(
+                    p,
+                    words.translate(vec2(0., -11.)),
+                    if self.settings.keep_history {
+                        "No downloads yet"
+                    } else {
+                        "History is off"
+                    },
+                    medium(15.),
+                    WHITE,
+                );
+                text(
+                    p,
+                    words.translate(vec2(0., 11.)),
+                    "Downloads/Rustube",
+                    body(13.),
+                    MUTED,
+                );
+                return;
+            }
             let r = row(ui, 128.);
             let p = ui.painter();
             let (glyph, fg, bg) = if f.filter == Filter::All {
@@ -335,14 +438,22 @@ impl Rustube {
             p.text(
                 r.center() + vec2(0., 18.),
                 Align2::CENTER_CENTER,
-                empty,
+                if !query.is_empty() {
+                    "No matching files"
+                } else {
+                    empty
+                },
                 medium(16.),
                 WHITE,
             );
             p.text(
                 r.center() + vec2(0., 42.),
                 Align2::CENTER_CENTER,
-                "Files save to Downloads/Rustube",
+                if !query.is_empty() {
+                    "Try another name or filter"
+                } else {
+                    "Files save to Downloads/Rustube"
+                },
                 body(13.),
                 MUTED,
             );

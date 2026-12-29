@@ -1,0 +1,1 @@
+Open shared videos and Shorts while Rustube is running. Preview public playlists and choose which videos to download. Added 480p, 1080p, original M4A audio, library search, transfer speed, saved preferences and reduced motion.

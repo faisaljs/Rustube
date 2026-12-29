@@ -14,17 +14,42 @@ use std::{
 };
 use youtube_extract::client;
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
+    #[default]
     Best,
+    FullHd,
     Hd,
+    Sd,
     Audio,
+    M4a,
 }
 impl Mode {
+    pub const ALL: [Mode; 6] = [
+        Self::Best,
+        Self::FullHd,
+        Self::Hd,
+        Self::Sd,
+        Self::Audio,
+        Self::M4a,
+    ];
+    fn accepts(self, height: Option<u32>) -> bool {
+        let limit = match self {
+            Self::Best => return true,
+            Self::FullHd => 1080,
+            Self::Hd => 720,
+            Self::Sd => 480,
+            Self::Audio | Self::M4a => return false,
+        };
+        height.is_some_and(|h| h <= limit)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Best => "Best video",
+            Self::FullHd => "1080p",
             Self::Hd => "720p",
+            Self::Sd => "480p",
+            Self::M4a => "M4A",
             Self::Audio => "MP3",
         }
     }
@@ -36,6 +61,8 @@ pub struct Saved {
     pub uri: String,
     pub mime: String,
     pub bytes: u64,
+    #[serde(default)]
+    pub source: Option<(String, Mode)>,
 }
 pub enum Update {
     Title(String),
@@ -105,6 +132,7 @@ impl Job {
             uri,
             mime: mime.to_owned(),
             bytes,
+            source: Some((self.link.clone(), self.mode)),
         }));
         Ok(())
     }
@@ -155,7 +183,11 @@ impl Job {
         let audio = info
             .formats
             .iter()
-            .filter(|f| f.has_audio)
+            .filter(|f| {
+                f.has_audio
+                    && (self.mode != Mode::M4a
+                        || (!f.has_video && f.mime_type.starts_with("audio/mp4")))
+            })
             .max_by_key(|f| {
                 (
                     !f.has_video,
@@ -163,8 +195,12 @@ impl Job {
                     f.bitrate,
                 )
             })
-            .context("YouTube did not return a usable audio track.")?;
-        let video = if self.mode == Mode::Audio {
+            .context(if self.mode == Mode::M4a {
+                "No original M4A track available. Try MP3."
+            } else {
+                "YouTube did not return a usable audio track."
+            })?;
+        let video = if matches!(self.mode, Mode::Audio | Mode::M4a) {
             None
         } else {
             Some(
@@ -173,7 +209,7 @@ impl Job {
                     .filter(|f| {
                         f.has_video
                             && (f.has_audio || !audio.has_video)
-                            && (self.mode == Mode::Best || f.resolution().is_some_and(|h| h <= 720))
+                            && self.mode.accepts(f.resolution())
                     })
                     .max_by_key(|f| {
                         (
@@ -202,7 +238,8 @@ impl Job {
             (None, _) => audio.content_length,
         }
         .unwrap_or_default();
-        let mut tick = std::time::Instant::now();
+        let started = std::time::Instant::now();
+        let mut tick = started;
         let mut report = |index: usize, n: u64| {
             counts[index] = n;
             if tick.elapsed().as_millis() >= 180 {
@@ -213,7 +250,11 @@ impl Job {
                     (bytes as f32 / total as f32).min(0.96)
                 };
                 self.report(
-                    format!("Downloading {quality} · {:.1} MB", bytes as f32 / 1e6),
+                    format!(
+                        "{quality} · {:.1} MB · {:.1} MB/s",
+                        bytes as f32 / 1e6,
+                        bytes as f32 / 1e6 / started.elapsed().as_secs_f32()
+                    ),
                     fraction,
                 );
                 tick = std::time::Instant::now();
@@ -242,6 +283,10 @@ impl Job {
         };
         tokio::try_join!(picture, sound)?;
         self.check()?;
+        if self.mode == Mode::M4a {
+            fs::rename(dir.join("audio"), dir.join("output.m4a"))?;
+            return Ok((info.title.clone(), "m4a", "audio/mp4"));
+        }
         let Some(v) = video else {
             self.ffmpeg(
                 android,
