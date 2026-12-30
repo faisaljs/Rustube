@@ -17,16 +17,31 @@ use jobs::Jobs;
 use model::{Mode, Saved};
 use settings::Settings;
 use std::{
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
-use winit::platform::android::activity::AndroidApp;
+use winit::{
+    event_loop::EventLoop,
+    platform::android::{EventLoopBuilderExtAndroid, activity::AndroidApp},
+};
 use youtube_extract::client::VideoLinks;
 use youtube_extract::playlist::Playlist;
 
 // The singleTask Android window forwards warm shares without rebuilding egui.
 static REPAINT: OnceLock<eframe::egui::Context> = OnceLock::new();
 static SHARED: Mutex<Option<Incoming>> = Mutex::new(None);
+static DESTROYING: AtomicBool = AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_faisaljs_rustube_RustubeActivity_stopUi(
+    _: jni::JNIEnv,
+    _: jni::objects::JObject,
+) {
+    DESTROYING.store(true, Ordering::Release);
+}
 
 fn deliver(android: &Android) {
     if let Ok(Some(text)) = android.shared() {
@@ -57,12 +72,19 @@ fn android_main(app: AndroidApp) {
         }
     };
     deliver(&android);
-    let options = eframe::NativeOptions {
-        android_app: Some(app),
-        run_and_return: false,
-        ..Default::default()
+    let mut events = match EventLoop::<eframe::UserEvent>::with_user_event()
+        .with_android_app(app)
+        .build()
+    {
+        Ok(events) => events,
+        Err(err) => {
+            eprintln!("Rustube event loop: {err}");
+            return;
+        }
     };
-    if let Err(err) = eframe::run_native(
+    let mut options = eframe::NativeOptions::default();
+    ui::configure_renderer(&mut options);
+    let mut window = eframe::create_native(
         "Rustube",
         options,
         Box::new(move |cc| {
@@ -70,8 +92,15 @@ fn android_main(app: AndroidApp) {
             ui::fonts(&cc.egui_ctx);
             Ok(Box::new(Rustube::new(android, &cc.egui_ctx)))
         }),
-    ) {
-        eprintln!("Rustube UI: {err}");
+        &events,
+    );
+    // winit 0.30 consumes Android's Destroy event without requesting exit.
+    // NativeActivity's teardown wakes the blocked pump even while suspended.
+    // Check between events so shutdown needs neither a redraw nor a poll timer.
+    while !DESTROYING.load(Ordering::Acquire) {
+        if let eframe::EframePumpStatus::Exit(_) = window.pump_eframe_app(&mut events, None) {
+            break;
+        }
     }
 }
 

@@ -48,7 +48,8 @@ if [[ "$mode" == release ]]; then
     sed '/android.permission.INTERNET/a\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' AndroidManifest.xml > "$manifest"
 elif [[ "$mode" == debug ]]; then
     manifest="$out/AndroidManifest.xml"
-    sed 's/<application /<application android:debuggable="true" /' AndroidManifest.xml > "$manifest"
+    sed -e 's/<application /<application android:debuggable="true" /' \
+        -e 's/android:label="Rustube"/android:label="Rustube Test"/' AndroidManifest.xml > "$manifest"
 fi
 "$tools/aapt2" link -o "$out/base.apk" --manifest "$manifest" "${identity[@]}" -I "$ANDROID_HOME/platforms/android-36/android.jar" "$out/icons.zip"
 # Compile just the Android lifecycle bridge. No Gradle or third-party Java libraries.

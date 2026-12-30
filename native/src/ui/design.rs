@@ -1,73 +1,5 @@
-//! Shared type, color and interaction rules for the downloader.
+use super::{motion::*, theme::colors, typography::*};
 use eframe::egui::{self, *};
-pub const BG: Color32 = Color32::from_rgb(21, 18, 24);
-pub const SURFACE: Color32 = Color32::from_rgb(40, 35, 45);
-pub const ELEVATED: Color32 = Color32::from_rgb(57, 49, 65);
-pub const BORDER: Color32 = Color32::from_rgb(78, 68, 86);
-pub const FIELD: Color32 = Color32::from_rgb(28, 24, 33);
-pub const WHITE: Color32 = Color32::from_rgb(253, 245, 250);
-pub const MUTED: Color32 = Color32::from_rgb(196, 182, 202);
-pub const PEACH: Color32 = Color32::from_rgb(255, 175, 137);
-pub const INK: Color32 = Color32::from_rgb(49, 21, 16);
-pub const SELECTED: Color32 = Color32::from_rgb(90, 53, 48);
-pub const CORAL: Color32 = Color32::from_rgb(255, 155, 168);
-pub const LILAC: Color32 = Color32::from_rgb(209, 174, 255);
-pub const SKY: Color32 = Color32::from_rgb(165, 201, 255);
-pub const PLUM: Color32 = Color32::from_rgb(77, 55, 103);
-
-pub fn fonts(ctx: &Context) {
-    let mut fonts = FontDefinitions::default();
-    let mut fallback = Vec::new();
-    for name in [
-        "NotoSansDevanagari-VF",
-        "NotoSansBengali-VF",
-        "NotoSansTamil-VF",
-        "NotoSansTelugu-VF",
-        "NotoColorEmoji",
-    ] {
-        if let Ok(bytes) = std::fs::read(format!("/system/fonts/{name}.ttf")) {
-            fonts
-                .font_data
-                .insert(name.into(), FontData::from_owned(bytes).into());
-            fallback.push(name.to_owned());
-        }
-    }
-    fallback.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
-    let roboto = std::fs::read("/system/fonts/Roboto-Regular.ttf")
-        .ok()
-        .map(FontData::from_owned);
-    for (family, weight, file) in [
-        ("Body", 420., "Roboto-Regular"),
-        ("Medium", 550., "Roboto-Medium"),
-        ("Bold", 725., "Roboto-Bold"),
-    ] {
-        let mut list = fallback.clone();
-        let data = if file == "Roboto-Regular" {
-            roboto.clone()
-        } else {
-            std::fs::read(format!("/system/fonts/{file}.ttf"))
-                .ok()
-                .map(FontData::from_owned)
-                .or_else(|| roboto.clone())
-        };
-        if let Some(mut data) = data {
-            data.tweak.coords = epaint::text::VariationCoords::new([(b"wght", weight)]);
-            fonts.font_data.insert(family.into(), data.into());
-            list.insert(0, family.into());
-        }
-        fonts.families.insert(FontFamily::Name(family.into()), list);
-    }
-    ctx.set_fonts(fonts);
-}
-pub fn body(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("Body".into()))
-}
-pub fn medium(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("Medium".into()))
-}
-pub fn bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("Bold".into()))
-}
 pub fn label(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) {
     ui.label(RichText::new(s).font(body(size)).color(color));
 }
@@ -88,8 +20,8 @@ pub fn text(p: &Painter, r: Rect, s: &str, font: FontId, color: Color32) {
 }
 pub fn panel() -> egui::Frame {
     egui::Frame::NONE
-        .fill(SURFACE)
-        .corner_radius(26)
+        .fill(colors().surface)
+        .corner_radius(22)
         .inner_margin(16)
 }
 pub fn tap(
@@ -99,17 +31,32 @@ pub fn tap(
     name: &str,
     selected: Option<bool>,
 ) -> Response {
+    control(ui, r, id, name, selected, Role::Button)
+}
+
+fn control(
+    ui: &Ui,
+    r: Rect,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    name: &str,
+    selected: Option<bool>,
+    role: Role,
+) -> Response {
     let res = ui.interact(r, ui.scope_id().with(id), Sense::click());
     res.widget_info(|| {
         if let Some(yes) = selected {
-            WidgetInfo::selected(Role::Button, true, yes, name)
+            WidgetInfo::selected(role, true, yes, name)
         } else {
-            WidgetInfo::labeled(Role::Button, true, name)
+            WidgetInfo::labeled(role, true, name)
         }
     });
     if res.has_focus() {
-        ui.painter()
-            .rect_stroke(r.expand(1.), 13, Stroke::new(2., SKY), StrokeKind::Outside);
+        ui.painter().rect_stroke(
+            r.expand(1.),
+            13,
+            Stroke::new(2., colors().sky),
+            StrokeKind::Outside,
+        );
     }
     res
 }
@@ -139,7 +86,6 @@ pub enum Icon {
     Share,
     Folder,
     Play,
-    Pause,
     Trash,
 }
 pub fn icon(p: &Painter, c: Pos2, s: f32, glyph: Icon, fg: Color32) {
@@ -333,10 +279,6 @@ pub fn icon(p: &Painter, c: Pos2, s: f32, glyph: Icon, fg: Color32) {
             (3., 20.),
         ]),
         Icon::Play => line(&[(6., 3.), (20., 12.), (6., 21.), (6., 3.)]),
-        Icon::Pause => {
-            line(&[(8., 4.), (8., 20.)]);
-            line(&[(16., 4.), (16., 20.)]);
-        }
         Icon::Trash => {
             line(&[(3., 6.), (21., 6.)]);
             line(&[(9., 3.), (15., 3.)]);
@@ -356,16 +298,33 @@ pub fn button(
 ) -> bool {
     let res = tap(ui, r, name, name, None);
     let p = ui.painter();
-    let main = fill == PEACH || fill == LILAC;
-    let pressed = tween(
+    let main = fill == colors().accent || fill == colors().audio;
+    let pressed = spring(
         ui,
         res.id.with("pressed"),
-        res.is_pointer_button_down_on() as u8 as f32,
-        0.09,
+        f32::from(res.is_pointer_button_down_on()),
+        1100.,
+        48.,
     );
+    if main {
+        p.rect_filled(
+            r.translate(vec2(0., (3. - 3. * pressed).max(0.))),
+            22,
+            fill.gamma_multiply(0.14 * (1. - pressed).max(0.)),
+        );
+    }
     let r = r.shrink(1.4 * pressed);
-    let font = if main { bold(16.) } else { medium(14.) };
-    let galley = p.layout_no_wrap(name.to_owned(), font, fg);
+    let font = if main {
+        bold(16.)
+    } else {
+        medium(if r.width() < 115. { 13. } else { 14. })
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(name.into(), font, fg);
+    job.wrap.max_width = (r.width() - 10.).max(1.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = p.layout_job(job);
+    let glyph = glyph.filter(|_| galley.size().x + 28. < r.width());
     let extra = if glyph.is_some() {
         if main { 29. } else { 22. }
     } else {
@@ -374,9 +333,10 @@ pub fn button(
     let x = r.center().x - (galley.size().x + extra) * 0.5;
     p.rect_filled(
         r,
-        if main { 28 } else { 18 },
+        if main { (19. + 6. * pressed) as u8 } else { 16 },
         fill.gamma_multiply(1. - 0.23 * pressed),
     );
+    ripple(ui, &res, r, fg);
     if let Some(g) = glyph {
         icon(
             p,
@@ -405,7 +365,7 @@ pub fn symbol(ui: &Ui, r: Rect, name: &str, glyph: Icon, fg: Color32) -> bool {
         ui.painter().circle_filled(
             r.center(),
             18. + 4. * pressed,
-            BORDER.gamma_multiply(pressed),
+            colors().line.gamma_multiply(pressed),
         );
     }
     icon(ui.painter(), r.center(), 21. - 2. * pressed, glyph, fg);
@@ -426,52 +386,46 @@ pub fn fade(p: &Painter, r: Rect, start: Color32, end: Color32, vertical: bool) 
     p.add(Shape::mesh(mesh));
 }
 
-pub fn smooth(t: f32) -> f32 {
-    t * t * (3. - 2. * t)
-}
-pub fn ease_out(t: f32) -> f32 {
-    1. - (1. - t).powi(3)
-}
-pub fn transition(ui: &Ui, id: Id, active: bool, seconds: f32) -> f32 {
-    smooth(tween(ui, id, active as u8 as f32, seconds))
-}
-pub fn tween(ui: &Ui, id: Id, target: f32, seconds: f32) -> f32 {
-    ui.ctx().animate_value_with_time(
-        id,
-        target,
-        if ui.style().animation_time == 0. {
-            0.
-        } else {
-            seconds
-        },
-    )
-}
-
 pub fn toggle(ui: &mut Ui, name: &str, detail: &str, value: &mut bool) {
     let width = ui.available_width();
-    let subtitle = ui
-        .painter()
-        .layout(detail.to_owned(), body(13.), MUTED, (width - 62.).max(1.));
+    let subtitle = ui.painter().layout(
+        detail.to_owned(),
+        body(13.),
+        colors().secondary,
+        (width - 62.).max(1.),
+    );
     let r = row(ui, (subtitle.size().y + 45.).max(64.));
-    let res = tap(ui, r, name, name, Some(*value));
+    let res = control(ui, r, name, name, Some(*value), Role::Switch);
     if res.clicked() {
         *value = !*value;
     }
-    let t = transition(ui, res.id.with("switch"), *value, 0.19);
+    let t = spring(ui, res.id.with("switch"), f32::from(*value), 680., 36.).clamp(0., 1.);
     let p = ui.painter();
     text(
         p,
         Rect::from_min_size(r.min + vec2(0., 8.), vec2(width - 60., 22.)),
         name,
         medium(16.),
-        WHITE,
+        colors().text,
     );
-    p.galley(r.min + vec2(0., 33.), subtitle, MUTED);
+    p.galley(r.min + vec2(0., 33.), subtitle, colors().secondary);
     let track = Rect::from_center_size(r.right_center() - vec2(25., 0.), vec2(50., 30.));
-    p.rect_filled(track, 16, BORDER.lerp_to_gamma(PEACH, t));
+    p.rect_filled(track, 16, colors().line.lerp_to_gamma(colors().accent, t));
     p.circle_filled(
         track.left_center() + vec2(15. + 20. * t, 0.),
         8. + 3. * t,
-        if *value { INK } else { WHITE },
+        colors().secondary.lerp_to_gamma(colors().on_accent, t),
     );
+}
+
+pub fn visible_rows(ui: &Ui, count: usize, stride: f32) -> std::ops::Range<usize> {
+    let top = ui.next_widget_position().y;
+    let view = ui.clip_rect();
+    let start = (((view.top() - top) / stride).floor() as usize)
+        .saturating_sub(1)
+        .min(count);
+    let end = (((view.bottom() - top) / stride).ceil() as usize)
+        .saturating_add(1)
+        .min(count);
+    start..end.max(start)
 }

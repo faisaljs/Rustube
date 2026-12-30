@@ -15,6 +15,9 @@ pub(super) struct Previews {
     requests: SyncSender<PreviewRequest>,
     results: Receiver<(String, Option<ColorImage>)>,
     cache: HashMap<String, Option<TextureHandle>>,
+    // A small working set covers the viewport and adjacent rows.
+    used: HashMap<String, u64>,
+    tick: u64,
 }
 impl Previews {
     pub(super) fn new(android: Android, ctx: Context) -> Self {
@@ -47,6 +50,8 @@ impl Previews {
             requests,
             results,
             cache: HashMap::new(),
+            used: HashMap::new(),
+            tick: 0,
         }
     }
     pub(super) fn update(&mut self, ctx: &Context, history: &[Saved]) {
@@ -54,9 +59,13 @@ impl Previews {
             let texture = image.map(|img| ctx.load_texture(&uri, img, TextureOptions::LINEAR));
             self.cache.insert(uri, texture);
         }
-        if self.cache.len() > 100 {
-            self.cache
-                .retain(|url, _| history.iter().any(|s| &s.uri == url));
+        self.tick += 1;
+        if self.cache.len() > 32 || self.cache.len() > history.len() {
+            self.cache.retain(|uri, _| {
+                history.iter().any(|s| s.uri == *uri)
+                    && self.used.get(uri).is_some_and(|at| self.tick - *at <= 2)
+            });
+            self.used.retain(|uri, _| self.cache.contains_key(uri));
         }
     }
     pub(super) fn draw(&mut self, ui: &Ui, rect: Rect, file: &Saved, history: &[Saved]) {
@@ -103,6 +112,11 @@ impl Previews {
                 self.cache.insert(file.uri.clone(), None);
             }
         }
+        if let Some(stamp) = self.used.get_mut(&file.uri) {
+            *stamp = self.tick;
+        } else {
+            self.used.insert(file.uri.clone(), self.tick);
+        }
         let texture = self.cache.get(&file.uri).and_then(Option::as_ref);
         let opacity = transition(
             ui,
@@ -114,14 +128,7 @@ impl Previews {
             art::placeholder(p, rect, &file.title, audio);
         }
         if let Some(texture) = texture {
-            let ratio = rect.aspect_ratio() / texture.aspect_ratio();
-            let size = vec2(ratio.min(1.), (1. / ratio).min(1.));
-            let uv = Rect::from_center_size(pos2(0.5, 0.5), size);
-            Image::new((texture.id(), rect.size()))
-                .uv(uv)
-                .tint(Color32::WHITE.gamma_multiply(opacity))
-                .corner_radius(14)
-                .paint_at(ui, rect);
+            media::photo(ui, rect, texture, opacity);
         }
         let star = transition(
             ui,
@@ -133,7 +140,13 @@ impl Previews {
             let scale = star + 0.22 * (star * std::f32::consts::PI).sin();
             let c = rect.left_top() + vec2(16., 16.);
             p.circle_filled(c, 12. * scale, Color32::from_black_alpha(189));
-            icon(p, c, 15. * scale, Icon::Starred, PEACH);
+            icon(
+                p,
+                c,
+                15. * scale,
+                Icon::Starred,
+                Color32::from_rgb(171, 224, 255),
+            );
         }
     }
 }

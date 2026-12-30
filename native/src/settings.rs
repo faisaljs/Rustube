@@ -1,10 +1,31 @@
 use crate::{Android, Mode};
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Theme {
+    System,
+    #[default]
+    Midnight,
+    Oled,
+    Light,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Intensity {
+    Subtle,
+    #[default]
+    Standard,
+    Expressive,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub mode: Mode,
+    pub theme: Theme,
+    pub intensity: Intensity,
+    pub battery_saver: bool,
+    pub glass: bool,
+    pub media_preview: bool,
     pub auto_resume: bool,
     pub notify_results: bool,
     pub skip_saved: bool,
@@ -23,6 +44,11 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             mode: Mode::Best,
+            theme: Theme::default(),
+            intensity: Intensity::default(),
+            battery_saver: false,
+            glass: true,
+            media_preview: true,
             auto_resume: false,
             notify_results: true,
             skip_saved: false,

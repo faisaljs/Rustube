@@ -12,6 +12,17 @@ import android.provider.Settings;
 public final class RustubeActivity extends NativeActivity {
     static { System.loadLibrary("rustube"); }
     private native void receive();
+    private native void stopUi();
+
+    @Override protected void onDestroy() {
+        // NativeActivity waits in super.onDestroy() for android_main to return.
+        // Tell the Rust loop to leave before that wait, even with no surface.
+        stopUi();
+        super.onDestroy();
+        // winit 0.30 permits one event loop per process. This process owns
+        // only the window. DownloadService runs independently in :downloads.
+        System.exit(0);
+    }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);

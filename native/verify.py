@@ -15,6 +15,13 @@ abis = ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
 cert = (root / "release-cert.sha256").read_text().strip()
 source = b"api.github.com/repos/faisaljs/Rustube/releases/latest"
 
+# The window process exits after NativeActivity teardown. A task dismissal
+# must never take the foreground queue down with it.
+service = manifest.find(f"application/service[@{android}name='io.github.faisaljs.rustube.DownloadService']")
+if (service is None or service.get(android + "process") != ":downloads"
+        or service.get(android + "stopWithTask") != "false"):
+    raise SystemExit("DownloadService must outlive the UI process")
+
 
 def require(condition, problem):
     if not condition:
@@ -57,6 +64,7 @@ for mode in sys.argv[1:] or ["release", "fdroid"]:
                 require(dex == full.read("classes.dex") and dex.startswith(b"dex\n"), "bridge mismatch")
                 for cls in [b"RustubeActivity", b"DownloadService"]:
                     require(b"Lio/github/faisaljs/rustube/" + cls + b";" in dex, "missing Android class")
+                require(b"stopUi" in dex, "missing UI teardown bridge")
                 for permission in ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS", "WAKE_LOCK"]:
                     require(f"name='android.permission.{permission}'" in info, f"missing {permission}")
                 for name in expected:
@@ -64,6 +72,7 @@ for mode in sys.argv[1:] or ["release", "fdroid"]:
                     require(data.startswith(b"\x7fELF") and data == full.read(name), name)
                     if name.endswith("librustube.so"):
                         require((source in data) == signed, "wrong update channel")
-                        for callback in [b"RustubeActivity_receive", b"DownloadService_drain", b"DownloadService_command"]:
+                        for callback in [b"RustubeActivity_receive", b"RustubeActivity_stopUi",
+                                         b"DownloadService_drain", b"DownloadService_command"]:
                             require(b"Java_io_github_faisaljs_rustube_" + callback in data, "missing JNI callback")
             print(mode, apk.name, "OK")

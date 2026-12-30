@@ -1,6 +1,6 @@
 # Rustube
 
-Rustube downloads public YouTube videos, Shorts and playlists on Android 10 and newer with OpenGL ES 3.0. The interface, YouTube extractor, download engine and queue are written in Rust. A small Java bridge connects them to Android activity, foreground service and notification callbacks. FFmpeg joins video and audio tracks and converts audio to MP3.
+Rustube downloads public YouTube videos, Shorts and playlists on Android 10 and newer. The egui interface uses Vulkan through wgpu when available and falls back to OpenGL ES 3.0. The interface, YouTube extractor, download engine and queue are written in Rust. A small Java bridge connects them to Android activity, foreground service and notification callbacks. FFmpeg joins video and audio tracks and converts audio to MP3.
 
 ## Download from YouTube
 
@@ -15,6 +15,10 @@ Allow notifications to follow progress, cancel the active job, or hold and resum
 
 After a force stop, reboot or [Android background time limit](https://developer.android.com/develop/background-work/services/fgs/timeout), reopen Rustube and tap **Start** in Queue. Interrupted files restart from the beginning. **Resume queue** restarts interrupted work on launch unless you chose Hold.
 
+For a single video, Home previews its title, creator and duration. Tap the preview for a larger cover and track details. The size estimate uses the selected stream lengths when YouTube supplies them. A converted or merged file can differ in size. Disable automatic previews in **Settings → Downloads → Video preview**.
+
+In Queue, swipe a waiting item right to move it to the front or left to reveal **Remove**. The same actions are available as buttons. Percentages use transferred bytes when a total is known. The time estimate uses the average speed since the transfer started. Joining, conversion and saving appear as separate stages.
+
 ## Library and settings
 
 **Library** shows up to 100 recent files. Switch between grid and list, search by filename, filter by media type or sort by name, size or date. Tap a file to open it. Use **…** for more options.
@@ -24,7 +28,7 @@ After a force stop, reboot or [Android background time limit](https://developer.
 - **Get YouTube cover** fetches artwork for an entry with a saved source. For older files, copy the YouTube video link and tap **Paste YouTube cover link**. Rustube can also show a frame from a local video. A graphic appears when no preview is available.
 - **Share** passes the file to another app. **Hide from list** removes the entry and keeps the file on your device. You have eight seconds to undo a hide.
 
-In **Settings**, choose the default format, resume interrupted queues, skip saved links in the same format, reduce motion or control automatic cover downloads. You can open directly in Library, turn off recent files on Home or disable history. Under **Motion**, replay or disable the launch animation independently of other transitions. Opening a shared link skips the intro. Held queues stay paused. Clearing history removes favorites, saved links and cached covers. Downloaded files remain in Downloads/Rustube.
+In **Settings**, choose the default format, resume interrupted queues, skip saved links in the same format, reduce motion or control automatic cover downloads. You can open directly in Library, turn off recent files on Home or disable history. Choose System, Dark, OLED or Light under **Appearance**. Under **Motion & effects**, choose an animation intensity, replay or disable the launch animation, or turn off glass. Battery saver limits motion and uses a solid dock. Android power saving also enables this fallback. Opening a shared link skips the intro. Held queues stay paused. Clearing history removes favorites, saved links and cached covers. Downloaded files remain in Downloads/Rustube.
 
 ## Link support
 
@@ -53,6 +57,6 @@ bash native/build.sh all debug
 
 Find debug APKs under `native/target/debug/`. The debug package has a separate `.debug` suffix and saves media to **Downloads/Rustube-debug**. To build one architecture, replace `all` with `arm64-v8a`, `armeabi-v7a`, `x86` or `x86_64`. Run `cargo test --workspace --locked -- --include-ignored` to include the live YouTube sample.
 
-The app uses egui and Android NativeActivity. YouTube extraction lives in `crates/youtube-extract/`. [The media build](native/build-media.sh) verifies both source archives and cross-compiles FFmpeg with LAME for local files. It caches the helper by architecture, build script and NDK version. No Python, yt-dlp or JavaScript runtime is packaged.
+The app uses egui and Android NativeActivity. The floating dock samples a reduced-resolution rendering of the underlying egui content. The WGSL effect is confined to the dock and can fall back to a solid surface on slow frames. Wide layouts use a side rail. YouTube extraction lives in `crates/youtube-extract/`. [The media build](native/build-media.sh) verifies both source archives and cross-compiles FFmpeg with LAME for local files. It caches the helper by architecture, build script and NDK version. No Python, yt-dlp or JavaScript runtime is packaged.
 
 See the [release guide](RELEASING.md) for production signing and [F-Droid instructions](fdroid/README.md) for the unsigned source build.

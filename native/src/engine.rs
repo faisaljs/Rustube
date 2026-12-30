@@ -14,7 +14,81 @@ use std::{
 };
 use youtube_extract::client;
 
+pub struct Selection<'a> {
+    audio: &'a youtube_extract::Format,
+    video: Option<&'a youtube_extract::Format>,
+    pub quality: String,
+    need_audio: bool,
+    pub total: u64,
+}
+
 impl Mode {
+    pub fn select(self, info: &youtube_extract::VideoInfo) -> Result<Selection<'_>> {
+        let audio = info
+            .formats
+            .iter()
+            .filter(|f| {
+                f.has_audio
+                    && (self != Mode::M4a || (!f.has_video && f.mime_type.starts_with("audio/mp4")))
+            })
+            .max_by_key(|f| {
+                (
+                    !f.has_video,
+                    self != Mode::Audio && f.mime_type.starts_with("audio/mp4"),
+                    f.bitrate,
+                )
+            })
+            .context(if self == Mode::M4a {
+                "No original M4A track available. Try MP3."
+            } else {
+                "YouTube did not return a usable audio track."
+            })?;
+        let video = if matches!(self, Mode::Audio | Mode::M4a) {
+            None
+        } else {
+            Some(
+                info.formats
+                    .iter()
+                    .filter(|f| {
+                        f.has_video
+                            && (f.has_audio || !audio.has_video)
+                            && self.accepts(f.resolution())
+                    })
+                    .max_by_key(|f| {
+                        (
+                            f.resolution(),
+                            f.mime_type.contains("avc1"),
+                            f.fps,
+                            f.has_audio,
+                            f.bitrate,
+                        )
+                    })
+                    .context("No public video stream at this quality. Try Best video.")?,
+            )
+        };
+        let need_audio = video.is_none_or(|v| !v.has_audio);
+        let quality = video
+            .and_then(|v| v.resolution())
+            .map(|pixels| format!("{pixels}p"))
+            .unwrap_or_else(|| self.label().to_owned());
+        let total = match (video, need_audio) {
+            (Some(v), true) => v
+                .content_length
+                .zip(audio.content_length)
+                .and_then(|(v, a)| v.checked_add(a)),
+            (Some(v), false) => v.content_length,
+            (None, _) => audio.content_length,
+        }
+        .unwrap_or_default();
+        Ok(Selection {
+            audio,
+            video,
+            quality,
+            need_audio,
+            total,
+        })
+    }
+
     fn accepts(self, height: Option<u32>) -> bool {
         let limit = match self {
             Self::Best => return true,
@@ -28,7 +102,8 @@ impl Mode {
 }
 pub enum Update {
     Title(String),
-    Stage(String, f32),
+    Stage(String),
+    Transfer(String, crate::jobs::Transfer),
     Saved(Saved),
     Done,
     Failed(String),
@@ -44,8 +119,8 @@ pub struct Job {
 }
 
 impl Job {
-    fn report(&self, text: impl Into<String>, fraction: f32) {
-        let _ = self.events.send(Update::Stage(text.into(), fraction));
+    fn report(&self, text: impl Into<String>) {
+        let _ = self.events.send(Update::Stage(text.into()));
     }
     fn check(&self) -> Result<()> {
         ensure!(!self.cancel.load(Ordering::Relaxed), "Canceled");
@@ -62,7 +137,7 @@ impl Job {
             self.check()?;
             let id = client::extract_video_id(&self.link)
                 .context("Use a YouTube video or Shorts link.")?;
-            self.report("Finding video and audio…", 0.);
+            self.report("Finding video and audio…");
             let (title, ext, mime) =
                 rt.block_on(self.cancelable(self.public_stream(&id, &dir, android)))?;
             self.publish(android, &dir, &title, ext, mime)
@@ -86,7 +161,7 @@ impl Job {
         mime: &str,
     ) -> Result<()> {
         self.check()?;
-        self.report("Saving to Downloads…", 1.);
+        self.report("Saving to Downloads…");
         let output = dir.join(format!("output.{ext}"));
         let name = format!("{}.{}", stem(title), ext);
         let bytes = output.metadata()?.len();
@@ -131,7 +206,7 @@ impl Job {
             || matches!(&result, Ok(Err(ExtractError::Http(e)))
             if e.is_connect() || e.is_timeout() || e.status().is_some_and(|s| s.is_server_error()))
         {
-            self.report("Connection interrupted. Retrying…", 0.);
+            self.report("Connection interrupted. Retrying…");
             tokio::time::sleep(Duration::from_secs(2)).await;
             result = request().await;
         }
@@ -170,87 +245,35 @@ impl Job {
     ) -> Result<(String, &'static str, &'static str)> {
         use youtube_extract::transfer::copy_track;
         self.check()?;
-        let audio = info
-            .formats
-            .iter()
-            .filter(|f| {
-                f.has_audio
-                    && (self.mode != Mode::M4a
-                        || (!f.has_video && f.mime_type.starts_with("audio/mp4")))
-            })
-            .max_by_key(|f| {
-                (
-                    !f.has_video,
-                    self.mode != Mode::Audio && f.mime_type.starts_with("audio/mp4"),
-                    f.bitrate,
-                )
-            })
-            .context(if self.mode == Mode::M4a {
-                "No original M4A track available. Try MP3."
-            } else {
-                "YouTube did not return a usable audio track."
-            })?;
-        let video = if matches!(self.mode, Mode::Audio | Mode::M4a) {
-            None
-        } else {
-            Some(
-                info.formats
-                    .iter()
-                    .filter(|f| {
-                        f.has_video
-                            && (f.has_audio || !audio.has_video)
-                            && self.mode.accepts(f.resolution())
-                    })
-                    .max_by_key(|f| {
-                        (
-                            f.resolution(),
-                            f.mime_type.contains("avc1"),
-                            f.fps,
-                            f.has_audio,
-                            f.bitrate,
-                        )
-                    })
-                    .context("No public video stream at this quality. Try Best video.")?,
-            )
-        };
-        let need_audio = video.is_none_or(|v| !v.has_audio);
-        let quality = video
-            .and_then(|v| v.resolution())
-            .map(|pixels| format!("{pixels}p"))
-            .unwrap_or_else(|| self.mode.label().to_owned());
+        let Selection {
+            audio,
+            video,
+            quality,
+            need_audio,
+            total,
+        } = self.mode.select(info)?;
         let mut counts = [0u64; 2];
-        let total = match (video, need_audio) {
-            (Some(v), true) => v
-                .content_length
-                .zip(audio.content_length)
-                .and_then(|(v, a)| v.checked_add(a)),
-            (Some(v), false) => v.content_length,
-            (None, _) => audio.content_length,
-        }
-        .unwrap_or_default();
         let started = std::time::Instant::now();
         let mut tick = started;
         let mut report = |index: usize, n: u64| {
             counts[index] = n;
             if tick.elapsed().as_millis() >= 180 {
                 let bytes = counts[0] + counts[1];
-                let fraction = if total == 0 {
-                    0.
-                } else {
-                    (bytes as f32 / total as f32).min(0.96)
+                let stats = crate::jobs::Transfer {
+                    bytes,
+                    total,
+                    bytes_per_second: bytes as f32 / started.elapsed().as_secs_f32(),
                 };
-                self.report(
-                    format!(
-                        "{quality} · {:.1} MB · {:.1} MB/s",
-                        bytes as f32 / 1e6,
-                        bytes as f32 / 1e6 / started.elapsed().as_secs_f32()
-                    ),
-                    fraction,
+                let stage = format!(
+                    "{quality} · {:.1} MB · {:.1} MB/s",
+                    bytes as f32 / 1e6,
+                    stats.bytes_per_second / 1e6
                 );
+                let _ = self.events.send(Update::Transfer(stage, stats));
                 tick = std::time::Instant::now();
             }
         };
-        self.report(format!("Downloading {quality}…"), 0.);
+        self.report(format!("Downloading {quality}…"));
         // Both futures are polled on this worker. Keep a single aggregate progress counter.
         let progress = std::cell::RefCell::new(&mut report);
         let picture = async {
@@ -321,14 +344,11 @@ impl Job {
 
     fn ffmpeg(&self, android: &Android, dir: &Path, args: &[&str]) -> Result<()> {
         self.check()?;
-        self.report(
-            if self.mode == Mode::Audio {
-                "Converting to MP3…"
-            } else {
-                "Joining video and audio…"
-            },
-            0.98,
-        );
+        self.report(if self.mode == Mode::Audio {
+            "Converting to MP3…"
+        } else {
+            "Joining video and audio…"
+        });
         let mut child = Command::new(android.libs.join("libffmpeg.so"))
             .current_dir(dir)
             .args([

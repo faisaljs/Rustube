@@ -14,19 +14,25 @@ crate-type = ["cdylib"]
 test = false
 doctest = false
 
-[dependencies]
+[dev-dependencies]
 serde.workspace = true
 serde_json.workspace = true
 youtube-extract = { path = "../crates/youtube-extract" }
 
 [target.'cfg(target_os = "android")'.dependencies]
+serde.workspace = true
+serde_json.workspace = true
+youtube-extract = { path = "../crates/youtube-extract" }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 anyhow = "1"
 tokio.workspace = true
 reqwest.workspace = true
 aws-lc-rs = { version = "1", optional = true, default-features = false, features = ["non-fips"] }
 semver = { version = "1", optional = true }
-eframe = { version = "0.38.1", default-features = false, features = ["android-native-activity", "default_fonts", "glow"] }
+eframe = { version = "0.38.1", default-features = false, features = ["android-native-activity", "default_fonts", "glow", "wgpu_no_default_features"] }
+# Vulkan for the glass compositor. Keep Glow as the device fallback.
+wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "wgsl"] }
+pollster = "1"
 # Rasterize Android's bitmap emoji in downloaded filenames.
 epaint = { version = "0.38.1", features = ["color_fonts"] }
 winit = {version = "0.30", default-features = false, features = ["android-native-activity"] }

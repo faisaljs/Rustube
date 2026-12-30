@@ -12,6 +12,27 @@ use youtube_extract::client::canonical_link;
 
 pub type Entry = (String, Mode);
 
+#[derive(Serialize, Deserialize, Clone, Copy)]
+pub struct Transfer {
+    pub bytes: u64,
+    pub total: u64,
+    pub bytes_per_second: f32,
+}
+
+impl Transfer {
+    pub fn fraction(self) -> f32 {
+        if self.total == 0 {
+            0.
+        } else {
+            (self.bytes as f32 / self.total as f32).min(1.)
+        }
+    }
+    pub fn remaining(self) -> Option<u64> {
+        (self.bytes_per_second > 0. && self.total > self.bytes)
+            .then(|| ((self.total - self.bytes) as f32 / self.bytes_per_second).ceil() as u64)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Running {
     pub token: u64,
@@ -20,6 +41,8 @@ pub struct Running {
     pub title: String,
     pub stage: String,
     pub fraction: f32,
+    #[serde(default)]
+    pub transfer: Option<Transfer>,
     pub cancel: bool,
 }
 
@@ -59,6 +82,7 @@ impl Jobs {
                     active.title = report.title;
                     active.stage = report.stage;
                     active.fraction = report.fraction;
+                    active.transfer = report.transfer;
                 }
                 Ok(jobs)
             }
@@ -192,6 +216,7 @@ impl Jobs {
             cancel: false,
             stage: "Preparing…".into(),
             fraction: 0.,
+            transfer: None,
         });
     }
 
@@ -214,6 +239,8 @@ impl Jobs {
             && !job.stage.starts_with("Saving")
         {
             job.cancel = true;
+            job.transfer = None;
+            job.fraction = 0.;
             job.stage = "Canceling…".into();
         }
     }

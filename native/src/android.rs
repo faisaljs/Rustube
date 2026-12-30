@@ -19,6 +19,8 @@ pub enum Incoming {
 
 #[derive(Clone)]
 pub struct Android {
+    pub app: Option<AndroidApp>,
+    pub folder: &'static str,
     vm: Arc<JavaVM>,
     activity: GlobalRef,
     pub root: PathBuf,
@@ -48,7 +50,9 @@ impl Android {
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
         let mut env = vm.attach_current_thread()?;
         let context = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-        Self::from_context(&mut env, &context)
+        let mut platform = Self::from_context(&mut env, &context)?;
+        platform.app = Some(app.clone());
+        Ok(platform)
     }
 
     pub fn from_context(env: &mut JNIEnv, context: &JObject) -> Result<Self> {
@@ -74,7 +78,17 @@ impl Android {
             .l()?;
         let root = PathBuf::from(string(env, path)?);
         std::fs::create_dir_all(&root)?;
+        let package = env
+            .call_method(context, "getPackageName", "()Ljava/lang/String;", &[])?
+            .l()?;
+        let folder = if string(env, package)?.ends_with(".debug") {
+            "Rustube-debug"
+        } else {
+            "Rustube"
+        };
         Ok(Self {
+            app: None,
+            folder,
             vm,
             activity,
             root,
@@ -411,9 +425,8 @@ impl Android {
             let resolver = e.call_method(a,"getContentResolver","()Landroid/content/ContentResolver;",&[])?.l()?;
             let downloads = e.get_static_field("android/provider/MediaStore$Downloads","EXTERNAL_CONTENT_URI","Landroid/net/Uri;")?.l()?;
             let values = e.new_object("android/content/ContentValues","()V",&[])?;
-            let package = e.call_method(a, "getPackageName", "()Ljava/lang/String;", &[])?.l()?;
-            let folder = if string(e, package)?.ends_with(".debug") { "Download/Rustube-debug" } else { "Download/Rustube" };
-            for (key,value) in [("_display_name",name),("mime_type",mime),("relative_path",folder),("is_pending","1")] {
+            let folder = format!("Download/{}", self.folder);
+            for (key,value) in [("_display_name",name),("mime_type",mime),("relative_path",folder.as_str()),("is_pending","1")] {
                 let k = e.new_string(key)?;
                 let v = e.new_string(value)?;
                 e.call_method(&values,"put","(Ljava/lang/String;Ljava/lang/String;)V",&[(&k).into(),(&v).into()])?;

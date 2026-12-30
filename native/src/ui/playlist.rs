@@ -26,8 +26,8 @@ impl Rustube {
                             "Choose from playlist"
                         },
                         Some(Icon::List),
-                        SELECTED,
-                        PEACH,
+                        colors().tint,
+                        colors().accent,
                     ) {
                         self.load_playlist(ui.ctx());
                     }
@@ -40,7 +40,7 @@ impl Rustube {
                             "Preview this playlist to choose videos."
                         },
                         14.,
-                        MUTED,
+                        colors().secondary,
                     );
                 }
             }
@@ -55,14 +55,14 @@ impl Rustube {
                         "Loading playlist…"
                     },
                     medium(15.),
-                    PEACH,
+                    colors().accent,
                 );
                 if symbol(
                     ui,
                     part(r, r.width() - 48., 48.),
                     "Cancel loading",
                     Icon::Close,
-                    MUTED,
+                    colors().secondary,
                 ) {
                     self.preview = Preview::Idle;
                 }
@@ -72,13 +72,13 @@ impl Rustube {
             Preview::Ready(list, selected) => {
                 ui.add_space(7. * (1. - show));
                 let title = row(ui, 26.);
-                text(ui.painter(), title, &list.title, medium(16.), WHITE);
+                text(ui.painter(), title, &list.title, medium(16.), colors().text);
                 if list.mix {
                     label(
                         ui,
                         "Mixes change over time and may differ from your YouTube account.",
                         13.,
-                        MUTED,
+                        colors().secondary,
                     );
                 }
                 let controls = row(ui, 48.);
@@ -88,7 +88,7 @@ impl Rustube {
                     part(controls, 0., controls.width() - 100.),
                     &format!("{count} of {} selected", selected.len()),
                     medium(14.),
-                    PEACH,
+                    colors().accent,
                 );
                 let all = count == selected.len();
                 if button(
@@ -96,8 +96,8 @@ impl Rustube {
                     part(controls, controls.width() - 96., 96.),
                     if all { "Select none" } else { "Select all" },
                     None,
-                    FIELD,
-                    WHITE,
+                    colors().field,
+                    colors().text,
                 ) {
                     selected.fill(!all);
                 }
@@ -109,7 +109,7 @@ impl Rustube {
                             list.entries.len()
                         ),
                         13.,
-                        CORAL,
+                        colors().error,
                     );
                 }
                 ui.add_space(6.);
@@ -128,7 +128,7 @@ impl Rustube {
                             }
                             let p = ui.painter();
                             if res.is_pointer_button_down_on() {
-                                p.rect_filled(r, 12, ELEVATED);
+                                p.rect_filled(r, 12, colors().raised);
                             }
                             let check = Rect::from_center_size(
                                 r.left_center() + vec2(12., 0.),
@@ -136,20 +136,27 @@ impl Rustube {
                             );
                             let t = transition(ui, res.id.with("checked"), selected[i], 0.18);
                             let check = check.shrink(2. * (t * std::f32::consts::PI).sin());
-                            p.rect_filled(check, 6, SURFACE.lerp_to_gamma(PEACH, t));
+                            p.rect_filled(
+                                check,
+                                6,
+                                colors().surface.lerp_to_gamma(colors().accent, t),
+                            );
                             p.rect_stroke(
                                 check,
                                 6,
-                                Stroke::new(1.5, MUTED.lerp_to_gamma(PEACH, t)),
+                                Stroke::new(
+                                    1.5,
+                                    colors().secondary.lerp_to_gamma(colors().accent, t),
+                                ),
                                 StrokeKind::Inside,
                             );
                             if t > 0.15 {
-                                icon(p, check.center(), 15. * t, Icon::Check, INK);
+                                icon(p, check.center(), 15. * t, Icon::Check, colors().on_accent);
                             }
                             let mut job = egui::text::LayoutJob::simple(
                                 format!("{}. {}", i + 1, entry.title),
                                 body(14.),
-                                WHITE,
+                                colors().text,
                                 (r.width() - 42.).max(1.),
                             );
                             job.wrap.max_rows = 2;
@@ -157,14 +164,21 @@ impl Rustube {
                             p.galley(
                                 r.left_center() + vec2(34., -title.size().y * 0.5),
                                 title,
-                                WHITE,
+                                colors().text,
                             );
-                            p.hline(r.x_range(), r.bottom(), Stroke::new(1., BORDER));
+                            p.hline(r.x_range(), r.bottom(), Stroke::new(1., colors().line));
                         }
                     });
                 if !self.videos.explicit_playlist {
                     let r = row(ui, 48.);
-                    if button(ui, r, "Use video only", None, FIELD, MUTED) {
+                    if button(
+                        ui,
+                        r,
+                        "Use video only",
+                        None,
+                        colors().field,
+                        colors().secondary,
+                    ) {
                         self.preview = Preview::Idle;
                     }
                 }

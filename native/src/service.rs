@@ -205,9 +205,16 @@ fn transfer(
                         running.title = title;
                         dirty = true;
                     }
-                    Ok(Update::Stage(text, fraction)) => {
+                    Ok(Update::Transfer(text, stats)) => {
                         running.stage = text;
-                        running.fraction = fraction;
+                        running.fraction = stats.fraction();
+                        running.transfer = Some(stats);
+                        dirty = true;
+                    }
+                    Ok(Update::Stage(text)) => {
+                        running.stage = text;
+                        running.fraction = 0.;
+                        running.transfer = None;
                         dirty = true;
                     }
                     Ok(Update::Saved(saved)) => return Ok(Ok(saved)),

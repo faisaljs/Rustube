@@ -212,3 +212,26 @@ fn large_batch_keeps_the_latest_hundred_library_entries() {
     assert_eq!(state.completed[0].uri, saved(400).uri);
     assert_eq!(state.completed[99].uri, saved(499).uri);
 }
+
+#[test]
+fn progress_uses_actual_bytes_and_handles_old_reports() {
+    let mut transfer = jobs::Transfer {
+        bytes: 101,
+        total: 400,
+        bytes_per_second: 100.,
+    };
+    assert_eq!(transfer.fraction(), 0.2525);
+    assert_eq!(transfer.remaining(), Some(3));
+    transfer.bytes_per_second = 0.;
+    assert_eq!(transfer.remaining(), None);
+    transfer.total = 0;
+    assert_eq!(transfer.fraction(), 0.);
+    assert_eq!(transfer.remaining(), None);
+    let mut jobs = Jobs::default();
+    jobs.add(entry(1));
+    jobs.claim();
+    let mut legacy = serde_json::to_value(jobs.current.unwrap()).unwrap();
+    legacy.as_object_mut().unwrap().remove("transfer");
+    let job: jobs::Running = serde_json::from_value(legacy).unwrap();
+    assert!(job.transfer.is_none());
+}

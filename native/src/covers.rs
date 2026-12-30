@@ -51,6 +51,11 @@ async fn download(http: &reqwest::Client, id: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+pub async fn preview(http: &reqwest::Client, id: &str) -> Option<ColorImage> {
+    let data = download(http, id).await.ok()?;
+    decode(&data)
+}
+
 pub async fn from_link(link: &str) -> Result<Vec<u8>> {
     let id = extract_video_id(link)?;
     let http = youtube_extract::client::transfer_client()?;
