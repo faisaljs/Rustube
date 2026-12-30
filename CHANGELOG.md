@@ -1,3 +1,11 @@
+# Rustube 1.3.0
+
+- Explore the redesigned Home, Queue, Library and Settings screens in Rustube’s peach and plum colors. Choose System, Dark, OLED or Light and adjust motion, glass effects and battery use.
+- Preview a YouTube video or Short before downloading. Tap the cover for available quality and estimated transfer size. Automatic previews contact YouTube when you enter a link. Turn them off in Settings → Downloads → Video preview.
+- See free storage on Home, browse larger library previews and swipe waiting downloads right to prioritize them or left to reveal Remove.
+- Track speed and estimated time remaining from transferred bytes. Conversion and saving now show their own status.
+- Fix a startup freeze when reopening Rustube after removing it from Recents while downloads continue.
+
 # Rustube 1.2.0
 
 - Add more links mid-download and continue the queue after leaving the app or switching off the screen.

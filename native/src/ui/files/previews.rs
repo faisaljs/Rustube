@@ -145,7 +145,7 @@ impl Previews {
                 c,
                 15. * scale,
                 Icon::Starred,
-                Color32::from_rgb(171, 224, 255),
+                theme::NIGHT.accent,
             );
         }
     }

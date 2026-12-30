@@ -1,0 +1,4 @@
+Rustube’s peach and plum colors return with redesigned screens, four themes and adjustable motion.
+Preview YouTube links and see estimated sizes before downloading. Disable automatic previews in Settings → Downloads.
+Check free space, expand covers, swipe to manage the queue and see transfer speed and time remaining.
+Fixed a freeze when reopening Rustube after removing it from Recents during a download.

@@ -10,7 +10,7 @@ macro_rules! palette {
     ($($key:ident: $dark:literal, $light:literal;)+) => {
         #[derive(Clone, Copy)]
         pub struct Palette { $(pub $key: Color32,)+ }
-        const NIGHT: Palette = Palette { $($key: rgb($dark),)+ };
+        pub(super) const NIGHT: Palette = Palette { $($key: rgb($dark),)+ };
         const DAY: Palette = Palette { $($key: rgb($light),)+ };
         impl Palette {
             fn mix(self, to: Self, t:f32) -> Self {
@@ -20,20 +20,20 @@ macro_rules! palette {
     }
 }
 palette! {
-    background: 0x080f1c, 0xf0f4fa;
-    surface: 0x121f32, 0xffffff;
-    raised: 0x1c3049, 0xe5edf8;
-    line: 0x334a64, 0xc6d4e7;
-    field: 0x0b1627, 0xeef3fa;
-    text: 0xf0f6ff, 0x0b1c35;
-    secondary: 0xadc0d9, 0x465e78;
-    accent: 0x8cd8ff, 0x005ba5;
-    on_accent: 0x032340, 0xffffff;
-    tint: 0x163e60, 0xd8ebff;
-    error: 0xffa6ad, 0xab243c;
-    audio: 0xc4b6ff, 0x5843a8;
-    violet: 0x302d53, 0xece7ff;
-    sky: 0x87e4da, 0x00695e;
+    background: 0x151218, 0xfaf5f8;
+    surface: 0x28232d, 0xffffff;
+    raised: 0x393141, 0xeee5ef;
+    line: 0x4e4456, 0xd8c9da;
+    field: 0x1c1821, 0xf5eef4;
+    text: 0xfdf5fa, 0x271d2c;
+    secondary: 0xc4b6ca, 0x655669;
+    accent: 0xffaf89, 0x943c1c;
+    on_accent: 0x311510, 0xffffff;
+    tint: 0x5a3530, 0xffe3d6;
+    error: 0xff9ba8, 0xab243c;
+    audio: 0xd1aeff, 0x683892;
+    violet: 0x4d3767, 0xf0e3ff;
+    sky: 0xa5c9ff, 0x305b93;
 }
 // Painting and layout happen on egui's single event thread. Workers never
 // consult the palette, and separate event threads cannot affect each other.
@@ -53,15 +53,15 @@ pub fn resolve(theme: Theme, night: bool) -> Theme {
         mode => mode,
     }
 }
-fn target(mode: Theme) -> Palette {
+pub(super) fn target(mode: Theme) -> Palette {
     match mode {
         Theme::Light => DAY,
         Theme::Oled => Palette {
             background: Color32::BLACK,
-            surface: rgb(0x0d1118),
-            field: rgb(0x05070c),
-            raised: rgb(0x191f2a),
-            line: rgb(0x323e50),
+            surface: rgb(0x161218),
+            field: rgb(0x09070b),
+            raised: rgb(0x29222f),
+            line: rgb(0x45394d),
             ..NIGHT
         },
         _ => NIGHT,

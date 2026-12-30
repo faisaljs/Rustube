@@ -1,8 +1,8 @@
 <resources>
-    <color name="night">#080F1C</color>
+    <color name="night">#151218</color>
     <style name="RustubeBase" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/night</item>
-        <item name="android:colorAccent">#8CD8FF</item>
+        <item name="android:colorAccent">#FFAF89</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

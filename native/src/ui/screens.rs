@@ -213,30 +213,21 @@ fn appearance(ui: &mut Ui, settings: &mut Settings) {
         ui.add_space(8.);
         let r = row(ui, 82.);
         let w = (r.width() + 6.) / 4.;
-        for (i, (name, theme, bg, fg)) in [
-            ("System", Theme::System, c.raised, c.accent),
-            (
-                "Dark",
-                Theme::Midnight,
-                Color32::from_rgb(12, 25, 44),
-                Color32::from_rgb(140, 216, 255),
-            ),
-            (
-                "OLED",
-                Theme::Oled,
-                Color32::BLACK,
-                Color32::from_rgb(140, 216, 255),
-            ),
-            (
-                "Light",
-                Theme::Light,
-                Color32::from_rgb(234, 241, 252),
-                Color32::from_rgb(12, 94, 162),
-            ),
+        for (i, (name, theme)) in [
+            ("System", Theme::System),
+            ("Dark", Theme::Midnight),
+            ("OLED", Theme::Oled),
+            ("Light", Theme::Light),
         ]
         .into_iter()
         .enumerate()
         {
+            let (bg, fg) = if theme == Theme::System {
+                (c.raised, c.accent)
+            } else {
+                let preview = theme::target(theme);
+                (preview.background, preview.accent)
+            };
             let active = theme == settings.theme;
             let tile = part(r, i as f32 * w, w - 6.);
             let res = tap(ui, tile, ("theme", i), name, Some(active));

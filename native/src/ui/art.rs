@@ -80,8 +80,8 @@ pub(super) fn placeholder(p: &Painter, rect: Rect, title: &str, audio: bool) {
     let (back, front) = [
         (colors().violet, colors().audio),
         (colors().tint, colors().accent),
-        (Color32::from_rgb(42, 58, 95), colors().sky),
-        (Color32::from_rgb(95, 49, 78), colors().error),
+        (Color32::from_rgb(42, 58, 95), theme::NIGHT.sky),
+        (Color32::from_rgb(95, 49, 78), theme::NIGHT.error),
     ][seed as usize % 4];
     p.rect_filled(rect, 14, back);
     let size = rect.height();
@@ -153,9 +153,9 @@ pub(super) fn stack(p: &Painter, origin: Pos2, scale: f32, t: f32) {
         }
     }
     for (i, (color, end, x, y, angle)) in [
-        (0x625be0, 0x384dae, -4., -11., -0.28),
-        (0x63d8ff, 0x2367ed, 5., -4., 0.18),
-        (0xb7f4ff, 0x489aff, 0., 9., -0.11),
+        (0xd1aeff, 0x8232a6, -4., -11., -0.28),
+        (0xff9ba8, 0xff537d, 5., -4., 0.18),
+        (0xffd491, 0xff966a, 0., 9., -0.11),
     ]
     .into_iter()
     .enumerate()
@@ -193,7 +193,7 @@ pub(super) fn stack(p: &Painter, origin: Pos2, scale: f32, t: f32) {
         if i == 2 {
             p.add(Shape::convex_polygon(
                 vec![xy(vec2(-6., -10.)), xy(vec2(11., 0.)), xy(vec2(-6., 10.))],
-                Color32::from_rgb(10, 50, 103),
+                theme::NIGHT.on_accent,
                 Stroke::NONE,
             ));
         }
