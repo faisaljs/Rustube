@@ -140,13 +140,7 @@ impl Previews {
             let scale = star + 0.22 * (star * std::f32::consts::PI).sin();
             let c = rect.left_top() + vec2(16., 16.);
             p.circle_filled(c, 12. * scale, Color32::from_black_alpha(189));
-            icon(
-                p,
-                c,
-                15. * scale,
-                Icon::Starred,
-                theme::NIGHT.accent,
-            );
+            icon(p, c, 15. * scale, Icon::Starred, theme::NIGHT.accent);
         }
     }
 }
